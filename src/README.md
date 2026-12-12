@@ -114,9 +114,9 @@ pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替�
 
 | 行标题 | 对应配置 | 作用 |
 |---|---|---|
-| `AIC 去除马赛克`（英：`AIC Remove Mosaic`） | `[General] Enabled` | 去码总开关 |
-| `AIC 替换贴图`（英：`AIC Replace Textures`） | `[ResourceReplace] Enabled` | 内置资源替换 |
-| `AIC 导出贴图`（英：`AIC Dump Textures`） | `[ResourceReplace] DumpLoadedTextures` | 导出原生纹理（排查用） |
+| `去除马赛克`（英：`Remove Mosaic`） | `[General] Enabled` | 去码总开关 |
+| `替换贴图`（英：`Replace Textures`） | `[ResourceReplace] Enabled` | 内置资源替换 |
+| `导出贴图`（英：`Dump Textures`） | `[ResourceReplace] DumpLoadedTextures` | 导出原生纹理（排查用） |
 
 改动即时生效并写回 `BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（与配置管理器同一份文件）。
 实现方式（反编译依据、两个必须避开的坑：标题语言表 / 插件对象被场景销毁）见

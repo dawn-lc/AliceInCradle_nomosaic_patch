@@ -31,10 +31,6 @@ namespace AicNoMosaic.BepInEx
         private const string KeyReplace = "aic_replace";
         private const string KeyDump = "aic_dump";
 
-        private const string LabelNoMosaic = "AIC NoMosaic: Remove Mosaic";
-        private const string LabelReplace = "AIC NoMosaic: Replace Textures";
-        private const string LabelDump = "AIC NoMosaic: Dump Textures";
-
         /// <summary>CATEG.general（第一个设置页）。</summary>
         private const int TabGeneral = 0;
 
@@ -168,18 +164,18 @@ namespace AicNoMosaic.BepInEx
                 if (HasEntry(list, KeyNoMosaic)) return;
 
                 Trace("构造行 1 " + KeyNoMosaic);
-                object e1 = CreateEntry(KeyNoMosaic, LabelNoMosaic, GetNoMosaic);
+                object e1 = CreateEntry(KeyNoMosaic, GetNoMosaic);
                 Trace("构造行 1 完成");
                 list.Add(e1);
                 Trace("已加入行 1，count=" + list.Count);
 
                 Trace("构造行 2 " + KeyReplace);
-                object e2 = CreateEntry(KeyReplace, LabelReplace, GetReplace);
+                object e2 = CreateEntry(KeyReplace, GetReplace);
                 Trace("构造行 2 完成");
                 list.Add(e2);
 
                 Trace("构造行 3 " + KeyDump);
-                object e3 = CreateEntry(KeyDump, LabelDump, GetDump);
+                object e3 = CreateEntry(KeyDump, GetDump);
                 Trace("构造行 3 完成");
                 list.Add(e3);
 
@@ -234,7 +230,7 @@ namespace AicNoMosaic.BepInEx
 
         // ============================ 构建 & 语言表 ============================
 
-        private static object CreateEntry(string key, string label, Func<bool> getter)
+        private static object CreateEntry(string key, Func<bool> getter)
         {
             ConstructorInfo ctor = _cfgEntryType.GetConstructor(
                 new[] { typeof(string), typeof(float), typeof(Func<bool>) });
@@ -400,24 +396,16 @@ namespace AicNoMosaic.BepInEx
             switch (tag)
             {
                 case "zh-cn":
-                    return noMosaic ? "AIC 去除马赛克" : replace ? "AIC 替换贴图" : "AIC 导出贴图";
+                    return noMosaic ? "去除马赛克" : replace ? "替换贴图" : "导出贴图";
                 case "zh-tw":
-                    return noMosaic ? "AIC 移除馬賽克" : replace ? "AIC 替換貼圖" : "AIC 匯出貼圖";
+                    return noMosaic ? "移除馬賽克" : replace ? "替換貼圖" : "匯出貼圖";
                 case "ja":
-                    return noMosaic ? "AIC モザイク除去" : replace ? "AIC テクスチャ置換" : "AIC テクスチャ書き出し";
+                    return noMosaic ? "モザイク除去" : replace ? "テクスチャ置換" : "テクスチャ書き出し";
                 case "ko":
-                    return noMosaic ? "AIC 모자이크 제거" : replace ? "AIC 텍스처 교체" : "AIC 텍스처 덤프";
+                    return noMosaic ? "모자이크 제거" : replace ? "텍스처 교체" : "텍스처 덤프";
                 default:
-                    return noMosaic ? "AIC Remove Mosaic" : replace ? "AIC Replace Textures" : "AIC Dump Textures";
+                    return noMosaic ? "Remove Mosaic" : replace ? "Replace Textures" : "Dump Textures";
             }
-        }
-
-        private static string LabelOf(string key)
-        {
-            if (key == KeyNoMosaic) return LabelNoMosaic;
-            if (key == KeyReplace) return LabelReplace;
-            if (key == KeyDump) return LabelDump;
-            return key;
         }
 
         private static MethodInfo FindSingle(Type type, string name)

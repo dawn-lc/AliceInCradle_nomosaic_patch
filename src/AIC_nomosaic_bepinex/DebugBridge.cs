@@ -167,6 +167,7 @@ namespace AicNoMosaic.BepInEx
                     o.AppendLine("SHOT <绝对路径> | SHOT.FILE <绝对路径>   （截图走游戏自身渲染，不依赖窗口位置）");
                     o.AppendLine("UI.CFG  自动找标题控制器并打开游戏设置界面");
                     o.AppendLine("FAMS  列出所有语言家族与该行文案的注册情况");
+                    o.AppendLine("UI.SET <key> <值>  走控件自身 setValueAndCallFunc（等同玩家操作，含重绘）");
                     o.AppendLine("表达式：@handle、TypeFullName、@h.field、@h.method(arg)、静态 Type.Member、数组[i]");
                     break;
                 case "PING":
@@ -251,6 +252,53 @@ namespace AicNoMosaic.BepInEx
                 case "UI.CFG":
                     UiOpenCfg(o);
                     break;
+                case "UI.SET":
+                {
+                    int gap = rest.IndexOf(' ');
+                    if (gap <= 0) { o.AppendLine("#ERR 用法: UI.SET <key> <值>"); break; }
+                    string rowKey = rest.Substring(0, gap).Trim();
+                    float rowValue;
+                    if (!float.TryParse(rest.Substring(gap + 1).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out rowValue))
+                    {
+                        o.AppendLine("#ERR 值不是数字");
+                        break;
+                    }
+
+                    Type meterType = null;
+                    foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        meterType = asm.GetType("XX.aBtnMeter");
+                        if (meterType != null) break;
+                    }
+                    if (meterType == null) { o.AppendLine("#ERR 找不到 XX.aBtnMeter"); break; }
+
+                    FieldInfo fTitle = meterType.GetField("title", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                    MethodInfo setAndCall = meterType.GetMethod("setValueAndCallFunc", new[] { typeof(float), typeof(bool) });
+                    if (setAndCall == null) { o.AppendLine("#ERR 找不到 setValueAndCallFunc"); break; }
+
+                    object target = null;
+                    Type[] searchTypes = { meterType };
+                    foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        Type nt = asm.GetType("nel.aBtnMeterNel");
+                        if (nt != null) { searchTypes = new[] { meterType, nt }; break; }
+                    }
+                    for (int ti = 0; ti < searchTypes.Length && target == null; ti++)
+                    {
+                        UnityEngine.Object[] meters = Resources.FindObjectsOfTypeAll(searchTypes[ti]);
+                        for (int i = 0; i < meters.Length; i++)
+                        {
+                            object m = meters[i];
+                            if (m == null) continue;
+                            if (fTitle != null && (fTitle.GetValue(m) as string) == rowKey) { target = m; break; }
+                        }
+                    }
+                    if (target == null) { o.AppendLine("#ERR 没找到行控件 " + rowKey + "（设置页是否已打开？）"); break; }
+
+                    object ret = setAndCall.Invoke(target, new object[] { rowValue, true });
+                    o.AppendLine("ok " + rowKey + " -> " + rowValue.ToString(CultureInfo.InvariantCulture) + " ret=" + Describe(ret));
+                    break;
+                }
                 case "WAIT.CFG":
                 {
                     double ms = 180000;

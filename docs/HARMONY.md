@@ -165,7 +165,19 @@ nel.UiCFG..ctor
 并置 `__result = true`、返回 `false` 跳过原方法（原方法是 key 哈希大 switch，
 未知 key 只会打一条 `不明なコンフィグ指定` 日志）。
 
-### 7.4 文案本地化
+### 7.4 生效时机（实测）
+
+| 开关 | 生效方式 |
+|---|---|
+| 去除马赛克 | **即时**：`NoMosaicPatch.SkipOriginal` 是逐帧读的 volatile 标志，改完下一帧起就不再画码，不需要重进场景 |
+| 替换贴图 | **后续加载生效**：`ResourceReplacer` 的开关只影响新加载的纹理；已经加载/替换过的纹理会保持到重新加载或重进场景 |
+| 导出贴图 | 同上，只对之后加载的纹理写盘 |
+
+配置写入时机：值一变就 `Config.Save()` 落盘，**不等游戏设置页的「确认」**——
+玩家随后按「取消」只会回滚游戏自己的设置项，插件配置已经保存。若要严格跟随「确认/取消」，
+需要在标题页挂 `modeSubmit / modeCancel` 做补偿，当前版本没有做（按“开关即生效”设计）。
+
+### 7.5 文案本地化
 
 游戏里语言家族不是"一个"，0.30 实测有 6 个：
 `en` / `th` / `ko-kr` / `zh-cn` / `zh-tc` / `_（日文，默认）`。
@@ -175,16 +187,16 @@ nel.UiCFG..ctor
 
 | 语种 | 行标题（去码 / 替换 / 导出） |
 |---|---|
-| 简中 | AIC 去除马赛克 / AIC 替换贴图 / AIC 导出贴图 |
-| 繁中 | AIC 移除馬賽克 / AIC 替換貼圖 / AIC 匯出貼圖 |
-| 日文 | AIC モザイク除去 / AIC テクスチャ置換 / AIC テクスチャ書き出し |
-| 韩文 | AIC 모자이크 제거 / AIC 텍스처 교체 / AIC 텍스처 덤프 |
-| 英文 | AIC Remove Mosaic / AIC Replace Textures / AIC Dump Textures |
+| 简中 | 去除马赛克 / 替换贴图 / 导出贴图 |
+| 繁中 | 移除馬賽克 / 替換貼圖 / 匯出貼圖 |
+| 日文 | モザイク除去 / テクスチャ置換 / テクスチャ書き出し |
+| 韩文 | 모자이크 제거 / 텍스처 교체 / 텍스처 덤프 |
+| 英文 | Remove Mosaic / Replace Textures / Dump Textures |
 
 只往 `TxCon/TxConDef/TxConEng` 三个静态字段注册是不够的——`ko-kr / th / zh-tc` 那三个家族不在其中，切语言后标题会变空白。桥命令 `FAMS` 可打印每个家族的
 语种判定与已注册文案，用来核对。
 
-### 7.5 运行验证
+### 7.6 运行验证
 
 [../docs/assets/settings-ui.png](assets/settings-ui.png) 是 0.30 实机截图：
 三行标题、开关状态（启用/启用/禁用）与配置文件一致；
@@ -209,7 +221,9 @@ nel.UiCFG..ctor
 | `GET <表达式>` / `SET <表达式> = <表达式>` / `DUMP <表达式>` | 迷你表达式求值：`@句柄`、`类型全名`、`.字段`、`.方法(参数)`、`[下标]` |
 | `HANDLE <名字> <表达式>` | 把表达式结果绑定成 `@名字` |
 | `UI.STATE` / `UI.ENTRIES <categ>` / `UI.BUILD` / `UI.CLICK <key>` | 设置界面实例、某页的行清单、按 key 触发值变更 |
-| `UI.CFG` | 自动找标题控制器并打开游戏设置界面（不依赖键鼠/截图） |
+| `UI.CFG` / `WAIT.CFG <ms>` | 打开游戏设置界面；`WAIT.CFG` 会等到标题就绪的那一刻再打开（实测 0.4–0.5s 返回） |
+| `UI.SET <key> <值>` | 走控件自身 `setValueAndCallFunc`（等同玩家操作，含重绘与回调） |
+| `FAMS` | 打印 6 个语言家族的语种判定与已注册文案 |
 | `SHOT <绝对路径>` / `SHOT.FILE <路径>` | 走 `ScreenCapture.CaptureScreenshot` 截图（不依赖窗口位置/焦点） |
 
 限制：`UI.CLICK` 是直接调 `changeConfigValue`，绕过控件自身的重绘，所以截图里
