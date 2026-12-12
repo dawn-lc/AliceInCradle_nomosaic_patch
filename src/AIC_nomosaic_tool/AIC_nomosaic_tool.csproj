@@ -1,12 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- 让 MSBuild 在 AIC_nomosaic_tool.exe.config 里自动生成
-       bindingRedirect（System.Memory 4.0.1.2→4.0.1.1 等），
-       避免 Windows 上 "FileNotFoundException: System.Memory 4.0.1.2" -->
-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
-    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
     <OutputType>WinExe</OutputType>
+    <!-- 高 DPI：app.manifest 提供 Win10 PerMonitorV2 + Win7 系统 DPI 退化；
+         App.config 打开 WinForms 逐显示器缩放（.NET 4.7+ 的 ApplicationConfigurationSection） -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AppConfig>App.config</AppConfig>
     <TargetFramework>net48</TargetFramework>
     <RootNamespace>AicNoMosaic</RootNamespace>
     <AssemblyName>AIC_nomosaic_tool</AssemblyName>
@@ -14,7 +13,10 @@
     <Product>Alice In Cradle 去马赛克补丁工具</Product>
     <Description>Alice In Cradle 去马赛克补丁工具（C# WinForms 单文件重写版）</Description>
     <LangVersion>7.3</LangVersion>
+    <!-- dnlib 4.5.0 的 net45 程序集在 net48 下无需 bindingRedirect；
+         显式关闭，避免生成多余的 AIC_nomosaic_tool.exe.config 重定向段 -->
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
     <!-- 关键优化 #17：dnlib 以嵌入式资源随主程序发布，运行时从内存加载 -->
     <!-- 目标 net48 的原因：Win10/11 系统自带 .NET Framework 4.8，玩家双击即用、零运行时安装；
          若改用 net10.0-windows 则用户必须额外安装 .NET 10 Desktop Runtime，或自包含发布 100MB+。
