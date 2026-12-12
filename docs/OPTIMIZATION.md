@@ -37,7 +37,7 @@
 |---|------|------|
 | 14 | `bin/ obj/ .tlog .aps .pdb packages/` 及 545KB 的 ildasm 残留 `~VCACBA.tmp` 全部入库 | ✅ 根目录新增 `.gitignore`（历史文件已归档至 `legacy/`，未删除） |
 | 15 | 发布无可验证性（发行二进制与源码需手动比对） | ✅ 新增 GitHub Actions：Windows 构建 + 对 `legacy/patches/` 真实 DLL 跑验证器 + 自动产出 `SHA256SUMS` |
-| 16 | 无 LICENSE | 🔜 建议上游作者自行添加（补丁对游戏本体版权有衍生关系，许可证选择应由作者决定） |
+| 16 | 无 LICENSE | ✅ 2026-12-13 复查：上游 v1.3.0 已在 README 明确「未采用开源许可证，作者保留全部权利（禁止再分发二进制/商业用途）」；本仓库 README 与 `docs/UPSTREAM.md` 已同步该声明（两边仍无 LICENSE 文件，属作者决定） |
 
 ## 五、功能升级
 
@@ -48,6 +48,23 @@
 | 19 | **BepInEx/Harmony 运行时插件**：游戏更新后无需重打补丁 | ✅ **已实现**（`src/AIC_nomosaic_bepinex`），配置文件可热开关 |
 | 20 | 拖拽支持 / 记住路径 / 安装进度提示 | ✅ 拖拽 + 记住路径（配置文件）已做；进度条留作后续（当前显示耗时） |
 
+## 六、2026-12-13 上游 v1.3.0 复查（增补）
+
+上游 `v1.3.0 = 50231fe`（2026-11-04）、HEAD `e7d1838`（2026-12-11），相对本仓库分叉点 `959c72e` 共 24 个提交。
+详细分析见 [UPSTREAM.md](UPSTREAM.md)，此处只记「新增的差距项」与处理结论。
+
+| # | 本次发现 | 状态 |
+|---|------|------|
+| 21 | **清单同步是硬需求**：0.30 起游戏启动校验 `StreamingAssets/_sha.txt`，静态改 DLL 后不同步清单就进不了游戏（`SceneCannotLaunch_InvalidEnviroment`）。上游 v1.3.0 用「整份重算」解决 | ✅ 已实施：`ShaManifest.cs` 只改目标条目 + `.orig` 还原，绝不新增条目；双名回退 `_sha.txt`/`hash.txt`；`.orig` 过期（游戏更新换表）时拒绝整份还原、只修正目标条目 |
+| 22 | 上游无清单只读核对能力，玩家只能靠「进不进得去游戏」判断 | ✅ 已实施：菜单「完整性清单体检」+ `AIC_patch_tester --inspect`（只读，含越界/格式校验与明细） |
+| 23 | 上游界面无高 DPI 处理（Win10 高分屏下模糊） | ✅ 已实施：`app.manifest` PerMonitorV2 + `App.config` `DpiAwareness` |
+| 24 | 上游无合成回归用例；清单格式变化只能靠真机试 | ✅ 已实施：`AIC_patch_tester` 增加 9 组清单合成用例（CI 必跑，不依赖真实游戏目录） |
+| 25 | **虚拟机检测绕过**（`-vm install`）与**自制启动器**（替换 `AliceInCradle.exe`） | ❌ 不采纳：性质上是绕过游戏反虚拟化保护/替换主程序，与本项目「诚实同步清单」路线冲突；内层 IL 补丁也绕不过外层原生壳，必须换启动器才成立。理由与 Harmony 评估详见 UPSTREAM.md |
+| 26 | 上游 README 加入 WARNING 免责声明与许可证限制 | ✅ 已对齐：README 顶部 WARNING + `docs/UPSTREAM.md`「许可与再分发」 |
+
+**兼容性实测范围更新**：静态补丁已在 0.23a / 0.24a / 0.27b / 0.28b / 0.29b2（`legacy/patches/` 真实 DLL）与 0.30（真实游戏目录临时副本）上通过；
+0.30 完成 GUI 安装→卸载 round-trip（DLL 逐字节一致、`_sha.txt` 逐字节还原、无残留）。0.30 真实目录仅做只读核对。
+
 ## 目录结构
 
 ```
@@ -57,7 +74,8 @@ AliceInCradle_nomosaic_patch/
 ├── .github/workflows/build.yml  # CI：构建 + legacy 真实 DLL 验证 + SHA256SUMS
 ├── .gitignore
 ├── docs/
-│   └── OPTIMIZATION.md          # 本清单
+│   ├── OPTIMIZATION.md          # 本清单
+│   └── UPSTREAM.md              # 上游更新追踪与采纳记录
 ├── src/                         # 活跃开发（详见 src/README.md）
 │   ├── AIC_nomosaic_tool/       # C# WinForms 单文件工具（net48，dnlib 内嵌）
 │   ├── AIC_nomosaic_bepinex/    # BepInEx 5 + HarmonyX 运行时插件（net48）

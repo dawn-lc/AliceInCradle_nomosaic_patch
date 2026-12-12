@@ -23,13 +23,32 @@ MosaicPatcher.cs           补丁核心（dnlib 进程内改 IL）
 GameVersion.cs             globalgamemanagers 版本解析（逐行移植上游 version.h）
 DebugConfig.cs             _debug.txt 编辑（逐行移植上游 debug_config.h）
 GameFiles.cs               路径/占用检测/设置持久化/UAC 提权重启
-MainForm.cs                主窗口（拖拽支持、记住路径、补丁状态显示）
+ShaManifest.cs             完整性清单 _sha.txt：定位/只改不增同步/只读体检/.orig 还原
+MainForm.cs                主窗口（拖拽支持、记住路径、补丁状态显示、清单体检入口）
+ShaManifestForm.cs         完整性清单体检窗口（只读）
 DebugSettingsForm.cs       游戏调试设置窗口
+app.manifest / App.config  高 DPI（PerMonitorV2）清单与运行时配置
 ```
 
 相比上游的改进：dnlib 进程内调用（无临时文件释放、无 stdout 字符串 IPC）、
 `File.Replace` 原子写回 + 自动备份 `.bak`、遍历全部 `ret` 返回点 + 返回类型校验、
 大小写不敏感 + 嵌套类型搜索、Program Files 拒绝访问时 UAC 提权重启。
+
+### 完整性清单同步（0.30+ 必需）
+
+0.30 起游戏启动会校验 `AliceInCradle_Data/StreamingAssets/_sha.txt`（路径行 + SHA-256 行交替），
+所以静态补丁改完 DLL 必须同步清单条目，否则进 `SceneCannotLaunch_InvalidEnviroment` 场景。
+工具的处理边界（全部实现在 `ShaManifest.cs`，有 9 组合成回归 + 真实 0.30 验证）：
+
+- **只改不增**：只在清单里找 `Managed/Assembly-CSharp.dll` 这一条并更新哈希；找不到就报告「未同步」而不是追加条目；
+- **幂等**：哈希已一致时判 `Unchanged`，不写盘、不改 mtime；
+- **可回滚**：首次写盘前留 `_sha.txt.orig`，卸载优先用它逐字节还原；备份过期（游戏更新换过清单）时拒绝整份还原，只修正目标条目（`IsSameManifestExceptTarget` 守住这一条）；
+- **双名回退**：`_sha.txt` 不存在时回退 `hash.txt`（格式相同）；
+- **严格校验**：拒绝 `..` 段、绝对路径、错误格式哈希，只读体检会把它们单独列出；
+- **只读体检**：菜单「完整性清单体检(&S)…」不写任何文件，报告条目数/不一致/读不到/非法/奇数尾行与明细（最多列 200 条）。
+
+高 DPI：exe 内嵌 `app.manifest`（`dpiAware=true` + `PerMonitorV2`），并在 `App.config` 里给 WinForms 加
+`DpiAwareness=PerMonitorV2`，高分屏下界面不糊、不串行。
 
 构建（任何装有 .NET 8/10 SDK 的机器，含 Linux）：
 ```bash
@@ -93,6 +112,17 @@ pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替�
 对真实 `Assembly-CSharp.dll` 执行 Inspect → 翻转 → 幂等 → round-trip 校验，非 0 退出码：
 ```bash
 dotnet run --project src/AIC_patch_tester -c Release -- path/to/Assembly-CSharp.dll
+```
+
+除真实 DLL 外还会跑一组**不依赖游戏目录的合成用例**（CI 必跑）：MosaicPatcher 定位/翻转/幂等、
+GameVersion 头解析、BepInExDeployer 释放/覆盖/移除，以及本次新增的 9 组 `_sha.txt` 清单用例
+（双名回退 / 只改不增 / 无变更不写盘 / 大小写哈希 / CRLF+奇数尾行 / 体检计数与越界防护 / `.orig` 还原）。
+
+只读核对真实游戏的完整性清单（不写任何文件，适合排查「装完进不去游戏」）：
+
+```bash
+dotnet src/AIC_patch_tester/bin/Release/net10.0/AIC_patch_tester.dll --inspect "E:\Game\AliceInCradle\AliceInCradle_ver030"
+# 输出：条目总数 / 哈希不一致 / 读不到文件 / 非法条目 / 奇数尾行 / 目标条目记录值 vs 磁盘实际值
 ```
 CI（`.github/workflows/build.yml`）会在 windows-latest 上构建全部三个项目，
 并自动展开仓库内 ver027b/ver028b/ver029b2 三个补丁 DLL 跑验证，同时产出 `SHA256SUMS`

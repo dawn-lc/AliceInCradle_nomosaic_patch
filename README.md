@@ -2,10 +2,20 @@
 
 Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁 
 
+> [!WARNING]
+> **非官方项目：与 Alice In Cradle 官方无任何联系**，仅用于个人学习与技术研究。
+>
+> - 本仓库**不包含、也不会提供任何游戏本体文件**；`legacy/` 里的历史补丁 DLL 是上游仓库的分叉时点归档，仅供本地回归测试，不随构建产物发布。
+> - 上游与本仓库都**未采用开源许可证**（作者保留全部权利，禁止二次打包分发二进制与商业用途），详见 [docs/UPSTREAM.md](docs/UPSTREAM.md)。
+> - 使用前请自行确认当地法律法规与游戏用户协议，一切后果由使用者自行承担。
+
 ## 自动全版本补丁安装工具
-适配所有旧版本和未来新版本  
+补丁点由 dnlib 自动定位，旧版本与后续更新都不需要为每个版本单独出包（实测范围见下）
  - 下载工具，放到游戏主程序AliceInCradle.exe所在的目录运行（放在游戏目录可自动识别，也可以放在任意位置手动选择游戏目录）  
- - 选择安装补丁，等待5-10s即可安装成功 
+ - 选择安装补丁，等待5-10s即可安装成功
+ - **自动维护游戏完整性清单**：静态补丁改完 `Assembly-CSharp.dll` 后会同步 `AliceInCradle_Data/StreamingAssets/_sha.txt` 中该条目的哈希（只改已有条目、绝不新增；首次修改留 `.orig` 备份，卸载时逐字节还原）
+ - 菜单「**完整性清单体检**」可只读核对清单与磁盘是否一致，不写任何文件
+ - 兼容性：静态补丁已实测 **0.23 / 0.24 / 0.27 / 0.28 / 0.29 / 0.30**；更老或更新的版本由 dnlib 自动定位，未逐一验证
  
 <img width="453" height="404" alt="图片" src="https://github.com/user-attachments/assets/e4f1a386-9ad1-4137-b907-741b7cdfdd96" />
 
@@ -35,6 +45,43 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
  - 解析_debug.txt
  - 修改键值
 
+## 游戏完整性清单（_sha.txt）
+
+0.30 版在 `AliceInCradle_Data/StreamingAssets/` 下带一份 `_sha.txt`：奇数行是文件路径、偶数行是该文件的 SHA-256，
+游戏启动时逐条校验，不一致就进 `SceneCannotLaunch_InvalidEnviroment`（无法启动）场景（0.20s 及更早没有这份清单，0.21–0.29 未逐一核实）。
+
+因此**改完 DLL 必须同步清单里对应条目**，否则补丁装了也进不去游戏。本工具的处理原则：
+
+- 只处理 `Managed/Assembly-CSharp.dll` 这一条：找到就更新哈希，**找不到就不写**（绝不「补一条」来猜格式）；
+- 写入前先比对：内容一致时判为「无需改动」，不触碰文件；
+- 首次写盘前把原清单备份成 `_sha.txt.orig`，卸载时优先用它还原；若备份已过期（游戏更新换过清单），**不拿旧表覆盖新表**，改为只把目标条目哈希改回原值；
+- 路径与哈希都做严格校验（拒绝 `..`、绝对路径、非 64 位 hex），只读体检会把异常单独列出来；
+- 兼容两种文件名：优先 `_sha.txt`，不存在时回退 `hash.txt`。
+
+## 与上游的关系
+
+本仓库 fork 自 [LhyCloud/AliceInCradle_nomosaic_patch](https://github.com/LhyCloud/AliceInCradle_nomosaic_patch)，
+`modernization` 分支是**架构重写**：把上游「C++ 壳 + 子进程 + stdout IPC」换成 C# WinForms 单文件工具 + BepInEx 插件 + 回归测试器。
+上游 v1.3.0 又加了自制启动器、虚拟机检测绕过、整份清单重算——我们只采纳了其中**「改完 DLL 要同步 `_sha.txt`」**这一点
+（并且做得更保守），**不采纳**虚拟机绕过与替换游戏主程序。逐项对照、不采纳理由、Harmony 能力评估与实测数据见
+**[docs/UPSTREAM.md](docs/UPSTREAM.md)**。
+
+## 常见问题
+
+**Q：0.30 装完补丁后游戏进不去 / 提示 `SceneCannotLaunch_InvalidEnviroment`？**
+说明 `_sha.txt` 与实际 DLL 不一致（清单没同步上）。用本工具重新「安装」一次会自动同步；
+如果手动替换过 DLL，先点菜单「完整性清单体检」看是哪一条对不上。
+
+**Q：想在虚拟机里玩？**
+本工具**不提供**虚拟机检测绕过（理由见 [docs/UPSTREAM.md](docs/UPSTREAM.md)）。
+确有需要请使用上游 v1.3.0 的 `-vm install` 流程，风险与后果由该方案承担。
+
+**Q：游戏更新后补丁失效？**
+静态补丁会被更新覆盖，重新安装一次即可；装了 BepInEx 的玩家用插件方式（不改游戏文件），更新后仍然生效。
+
+**Q：为什么仓库里不再有「各版本补丁」下载？**
+上游已在 v1.3.0 前删除该目录；本仓库 `legacy/patches/` 只保留历史归档，供 CI 与本地回归测试使用。
+
 ## 手动安装方法（不推荐） 
 下载对应版本补丁压缩包，解压后覆盖游戏里的 Assembly-CSharp.dll 文件（已停止支持，新版本请使用自动补丁工具！）
 
@@ -45,5 +92,6 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 | `src/` | 现代化重写：**AIC_nomosaic_tool**（C# WinForms 单文件工具）、**AIC_nomosaic_bepinex**（BepInEx/Harmony 运行时插件）、**AIC_patch_tester**（补丁逻辑验证器）。详见 [src/README.md](src/README.md) |
 | `legacy/` | 上游历史归档：`source/`（C++ 壳 + C# CLI 源码）、`patches/`（ver023-029 静态补丁包，CI 用作真实验证样本） |
 | `docs/OPTIMIZATION.md` | 针对上游的 20 项优化清单与实施状态 |
+| `docs/UPSTREAM.md` | 上游更新追踪：v1.3.0 做了什么、采纳/不采纳理由、Harmony 能力边界、实测证据 |
 
 一键构建：`dotnet build AIC_Nomosaic.sln -c Release`
