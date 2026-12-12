@@ -59,16 +59,26 @@ dotnet build src/AIC_nomosaic_tool -c Release
 
 ## AIC_nomosaic_bepinex（运行时插件）
 
-原理：HarmonyX Postfix 拦截 `MosaicShower.FnDrawMosaic` 的 `bool` 返回值改为 `false`。
+原理：HarmonyX 运行时补丁（v2.6 起统一收敛为"目标解析 + 分层钩子 + 补丁清单日志"）：
+
+- **去码**：Prefix 短路 `nel.MosaicShower.FnDrawMosaic`（反编译实测：该方法是普通角色经
+  `BindCam` 委托与 `drawToMesh` 的共同入口，且调用方丢弃返回值，短路无副作用）；
+- **资源替换**：三层钩子 —— 引擎加载层 `AssetBundle.LoadAsset(string)` / `(string, Type)`
+  （实测引擎泛型 `LoadAsset<T>` 内部就调非泛型版本）+ 异步层 `AssetBundleRequest.asset` getter
+  + 游戏包装层 `XX.MImage..ctor(Texture)`（0.30 里 `get_Tx` 有 92 处调用，是纹理总入口）；
+- **容错定位**：`TargetResolver` 三级回退找类型/方法，每个钩子独立失败并打印目标签名，
+  启动时输出"已挂载 / 未挂载 / Harmony 生效方法 ×N"清单，用户日志即可定位缺失层。
+
 不做文件修改 → **游戏更新后不用重打**，删掉 dll 即还原；也能与静态补丁共存
 （Harmony 层优先生效，卸载插件后静态补丁仍继续工作）。
+钩子为什么挂在这些方法上、反编译 IL 证据与运行时验证见 [docs/HARMONY.md](../docs/HARMONY.md)。
 
 ```bash
 dotnet build src/AIC_nomosaic_bepinex -c Release
 # 产物: src/AIC_nomosaic_bepinex/bin/Release/net48/AIC_nomosaic_bepinex.dll
 ```
 
-安装：
+安装（当前插件版本 **2.6.0**）：
 1. 安装 [BepInEx 5.4.22 x64](https://github.com/BepInEx/BepInEx/releases)（Unity Mono 版）到游戏目录，先启动一次游戏完成初始化；
 2. 把 `AIC_nomosaic_bepinex.dll` 放进 `BepInEx/plugins/`；
 3. 开关：`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（或 F1 配置管理器热切换）。

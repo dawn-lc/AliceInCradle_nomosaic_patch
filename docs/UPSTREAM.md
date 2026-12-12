@@ -92,7 +92,8 @@
 | 运行时热改 `debug.txt` | ❌ 不需要 | 游戏自带 `nel.NelActiveDebugger::ReloadF9`：改完文件按 F9 即重载，无需 Hook |
 | 现有用途（已实现） | ✅ 继续 | `nel.MosaicShower.FnDrawMosaic` Prefix 短路 + `AssetBundle.LoadAsset` 两个重载的 Postfix 资源替换 |
 
-**补充结论**：Harmony 的最大价值已经落在现有插件里（免改文件、热开关、资源替换）。静态工具与测试器都是离线 dnlib 处理，**不能使用 Harmony**，因此「清单同步 + 只读体检」这类能力只能在静态工具里用 dnlib 实现——这也是本次把清单逻辑放在 `ShaManifest.cs` 的原因。
+**补充结论**：Harmony 的最大价值已经落在现有插件里（免改文件、热开关、资源替换）。
+插件 v2.6 的钩子设计、反编译 IL 证据与运行时验证见 [HARMONY.md](HARMONY.md)。静态工具与测试器都是离线 dnlib 处理，**不能使用 Harmony**，因此「清单同步 + 只读体检」这类能力只能在静态工具里用 dnlib 实现——这也是本次把清单逻辑放在 `ShaManifest.cs` 的原因。
 
 ---
 
