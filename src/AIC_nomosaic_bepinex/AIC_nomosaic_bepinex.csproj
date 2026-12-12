@@ -9,8 +9,8 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>AIC_nomosaic_bepinex</AssemblyName>
     <RootNamespace>AicNoMosaic.BepInEx</RootNamespace>
-    <Version>2.4.0</Version>
-    <Description>Alice In Cradle 去马赛克 BepInEx 运行时插件（HarmonyX，游戏更新免重装；单点精准定位+LogInfo 诊断+AssemblyResolve 自动补装配；注入后游戏内显示状态横幅）</Description>
+    <Version>2.5.2</Version>
+    <Description>Alice In Cradle 去马赛克 BepInEx 运行时插件（HarmonyX，游戏更新免重装；单点精准定位+AssemblyResolve 自动补装配）+ 内置资源替换（Replace 目录按文件名关键字替换 AssetBundle 贴图/精灵，含原生资源 Dump 排查）</Description>
     <LangVersion>7.3</LangVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>

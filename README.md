@@ -23,6 +23,9 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
  - 运行时 Harmony 拦截 nel.MosaicShower.FnDrawMosaic（Prefix 短路原方法体）——
    游戏更新免重打，删除插件文件即完全还原
  - 开关热切换：BepInEx/config/me.dawnlc.aic.nomosaic.cfg 或 ConfigurationManager(F1)
+ - 内置资源替换（v2.5+）：把 PNG 放进 BepInEx/plugins/AIC_NoMosaic_Resources/Replace/，
+   文件名（去扩展名）即资源关键字，替换 AssetBundle.LoadAsset 加载的贴图/精灵，
+   配置 ResourceReplace.DumpLoadedTextures=true 可先导出原生资源到 Dump/ 排查资源名
 
 2.版本检测  
  - 读取文件夹名称

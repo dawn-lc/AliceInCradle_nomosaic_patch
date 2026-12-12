@@ -56,6 +56,38 @@ dotnet build src/AIC_nomosaic_bepinex -c Release
 
 找不到 `MosaicShower.FnDrawMosaic` 时插件只写日志、不打补丁、不崩溃（`TargetMethod()`/`Prepare` 防护）。
 
+### 内置资源替换（参考 XiaoMiaoICa mod，通用化实现）
+
+拦截 `AssetBundle.LoadAsset`（两个非泛型重载）的返回值：结果为 `Texture2D`/`Sprite` 且
+资源名包含某个关键字时，用磁盘 PNG 重建纹理顶掉原资源（Sprite 沿用原图的
+pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替换实现只支持固定 pivot）。
+
+用法：
+1. 首次启动后编辑器会把说明写到 `BepInEx/plugins/AIC_NoMosaic_Resources/Replace/README.txt`；
+2. 在插件配置里打开 `ResourceReplace.DumpLoadedTextures`，启动游戏后原生贴图会导出
+   到 `AIC_NoMosaic_Resources/Dump/`（文件名即资源名，sprite 为裁剪矩形）；找到目标资源名后关闭该开关；
+3. 把替换图（png/jpg，文件名去掉扩展名 = 资源关键字，不区分大小写子串匹配）放进 `Replace/` 目录；
+4. 删除图片即还原；替换时机在资源进内存时，对已显示中的资源需重新进场景/重启后生效。
+
+替换与去码为两个独立配置节（`ResourceReplace` / `General`），互不牵连。
+
+### 兼容性策略（BepInEx / Unity 跨版本）
+
+- **API 面**：只用 BepInEx 5.x 全系稳定 API（`BepInPlugin` / `BaseUnityPlugin` /
+  `Config` / `Paths` / `ManualLogSource`）；编译锚 5.4.21、运行实测 5.4.22，
+  5.4.x 其余小版本二进制兼容。BepInEx 6 仍无稳定 GA，不做无验证支持宣称。
+- **补丁目标**：`AssetBundle.LoadAsset` 重载**运行期动态定位**（遍历排除泛型定义 +
+  逐参比对），逐重载 try-catch 隔离——引擎升级增删重载时单重载降级告警、整体不失效；
+  定位与注入全部手动 `harmony.Patch`（PatchAll/attribute 在 HarmonyX 下有静默跳过与
+  泛型歧义两类坑）。
+- **引擎 API 桥**：PNG 编解码走反射双通道（优先静态 `ImageConversion`，回落
+  `Texture2D` 实例 legacy 方法），未来引擎移除 legacy API 仍可用；RGBA32/
+  `Graphics.Blit`/`RenderTexture` 为远古以来的稳定面。
+- **运行时 fail-soft**：资源替换 Postfix 整体吞异常（一次性告警），任何替换失败都
+  不会打断游戏自身的资源加载；去码与替换互不牵连。
+- 启动日志常驻一行**环境指纹**（BepInEx 程序集版本 / Unity 版本），回报问题只需
+  附上该行 + 首条 Error。
+
 ## AIC_patch_tester（补丁逻辑验证器）
 
 对真实 `Assembly-CSharp.dll` 执行 Inspect → 翻转 → 幂等 → round-trip 校验，非 0 退出码：
