@@ -10,9 +10,15 @@ namespace AicNoMosaic
     {
         public const string DataFolder = "AliceInCradle_Data";
 
+        /// <summary>游戏数据目录（清单里的相对路径以它为基准）。</summary>
+        public static string DataDir(string root)
+        {
+            return Path.Combine(root, DataFolder);
+        }
+
         public static string ManagedDir(string root)
         {
-            return Path.Combine(root, DataFolder, "Managed");
+            return Path.Combine(DataDir(root), "Managed");
         }
 
         public static string AssemblyPath(string root)
@@ -28,13 +34,16 @@ namespace AicNoMosaic
 
         public static string DebugConfigPath(string root)
         {
-            return Path.Combine(root, DataFolder, "StreamingAssets", "_debug.txt");
+            return Path.Combine(DataDir(root), "StreamingAssets", "_debug.txt");
         }
 
-        /// <summary>游戏防篡改校验清单（与 _debug.txt 同目录）。记录 Managed/Assembly-CSharp.dll 等全部文件 SHA256。</summary>
+        /// <summary>
+        /// 游戏防篡改校验清单（与 _debug.txt 同目录）。记录 Managed/Assembly-CSharp.dll 等全部文件 SHA256。
+        /// 双名回退：优先 _sha.txt（0.30 实测），缺失时回退 hash.txt（上游兼容写法）。
+        /// </summary>
         public static string ShaManifestPath(string root)
         {
-            return Path.Combine(root, DataFolder, "StreamingAssets", "_sha.txt");
+            return ShaManifest.FindManifestPath(Path.Combine(DataDir(root), "StreamingAssets"));
         }
 
         public static bool IsGameRoot(string dir)

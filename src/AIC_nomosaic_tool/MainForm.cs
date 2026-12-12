@@ -56,6 +56,7 @@ namespace AicNoMosaic
             var menu = new MenuStrip();
             var toolsMenu = new ToolStripMenuItem("工具(&T)");
             toolsMenu.DropDownItems.Add(new ToolStripMenuItem("游戏调试设置(&D)", null, (s, e) => ShowDebugSettings()));
+            toolsMenu.DropDownItems.Add(new ToolStripMenuItem("完整性清单体检(&S)…", null, (s, e) => ShowShaManifestDiagnostics()));
             var helpMenu = new ToolStripMenuItem("帮助(&H)");
             helpMenu.DropDownItems.Add(new ToolStripMenuItem("教程文档（工具说明）(&A)", null, (s, e) => OpenUrl(ReadmeUrl)));
             helpMenu.DropDownItems.Add(new ToolStripMenuItem("更新本工具(&U)", null, (s, e) => OpenUrl(ReleasesUrl)));
@@ -346,6 +347,8 @@ namespace AicNoMosaic
         {
             public PatchOutcome Outcome;
             public bool StaticRestored;
+            /// <summary>校验清单（清单未找到/无条目/更新失败）的可见提示；空串表示无需提示。</summary>
+            public string ManifestNote = "";
         }
 
         private void InstallPatch()
@@ -378,14 +381,16 @@ namespace AicNoMosaic
                 string staticNote = result.StaticRestored
                     ? "\n此前安装的静态补丁已一并还原。"
                     : "";
+                string manifestNote = result.ManifestNote ?? "";
 
                 switch (result.Outcome)
                 {
                     case PatchOutcome.PluginDeployed:
                         MessageBox.Show(this,
-                            "检测到 BepInEx，已释放去码插件到 BepInEx\\plugins\\。" +                            "重启游戏后由 BepInEx 自动注入生效（游戏内左上角会短暂显示注入状态）。\n" +                            "\n免改游戏文件：游戏更新无需重打，卸载时删除插件即完全还原。" + staticNote,
+                            "检测到 BepInEx，已释放去码插件到 BepInEx\\plugins\\。" +                            "重启游戏后由 BepInEx 自动注入生效（游戏内左上角会短暂显示注入状态）。\n" +                            "\n免改游戏文件：游戏更新无需重打，卸载时删除插件即完全还原。" + staticNote
+                            + (manifestNote.Length > 0 ? "\n" + manifestNote : ""),
                             "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        _statusLabel.Text = elapsed;
+                        _statusLabel.Text = elapsed + (manifestNote.Length > 0 ? " " + manifestNote : "");
                         break;
 
                     case PatchOutcome.PluginFresh:
@@ -395,17 +400,19 @@ namespace AicNoMosaic
                         break;
 
                     case PatchOutcome.PluginRemoved:
-                        MessageBox.Show(this, "已移除 BepInEx 去码插件，游戏完全还原原状。" + staticNote,
+                        MessageBox.Show(this, "已移除 BepInEx 去码插件，游戏完全还原原状。" + staticNote
+                            + (manifestNote.Length > 0 ? "\n" + manifestNote : ""),
                             "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        _statusLabel.Text = elapsed;
+                        _statusLabel.Text = elapsed + (manifestNote.Length > 0 ? " " + manifestNote : "");
                         break;
 
                     case PatchOutcome.Succeeded:
                         MessageBox.Show(this,
                             (install ? "安装补丁成功！" : "卸载补丁成功！")
-                            + (result.StaticRestored ? "\n此前残留的静态补丁状态已一并处理。" : ""),
+                            + (result.StaticRestored ? "\n此前残留的静态补丁状态已一并处理。" : "")
+                            + (manifestNote.Length > 0 ? "\n" + manifestNote : ""),
                             "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                        _statusLabel.Text = elapsed;
+                        _statusLabel.Text = elapsed + (manifestNote.Length > 0 ? " " + manifestNote : "");
                         break;
 
                     case PatchOutcome.AlreadyApplied:
@@ -497,12 +504,14 @@ namespace AicNoMosaic
                     // 顺带还原残留静态补丁：MosaicOn=原版无需处理；
                     // NotFound/Error 也尝试还原（.bak 路径可救异常状态的 dll）
                     bool staticRestored = false;
+                    string manifestNote = "";
                     if (MosaicPatcher.Inspect(dll) != MosaicPatcher.InspectState.MosaicOn)
-                        staticRestored = TryRestoreStaticPatch(dll, backup, sha, temp);
+                        staticRestored = TryRestoreStaticPatch(dll, backup, sha, temp, out manifestNote);
                     return new PatchResult
                     {
                         Outcome = wrote ? PatchOutcome.PluginDeployed : PatchOutcome.PluginFresh,
                         StaticRestored = staticRestored,
+                        ManifestNote = manifestNote,
                     };
                 }
 
@@ -532,12 +541,14 @@ namespace AicNoMosaic
 
                 ReplaceAtomically(temp, dll);
 
-                // ---- 维持 _sha.txt 一致性：登记打完补丁后的新 SHA256（非致命，失败不影响补丁） ----
+                // ---- 维持校验清单一致性：登记打完补丁后的新 SHA256（非致命，失败不影响补丁；
+                //      清单只改已有条目，不追加未知条目）----
+                string note = "";
                 string newSha = ShaManifest.ComputeFileSha256(dll);
                 if (newSha != null)
-                    ShaManifest.TryUpdateEntry(sha, ShaManifest.ManagedEntry, newSha);
+                    note = DescribeManifestOutcome(ShaManifest.UpdateEntry(sha, ShaManifest.ManagedEntry, newSha));
 
-                return new PatchResult { Outcome = PatchOutcome.Succeeded };
+                return new PatchResult { Outcome = PatchOutcome.Succeeded, ManifestNote = note };
             }
             else
             {
@@ -546,12 +557,15 @@ namespace AicNoMosaic
 
                 // 静态：MosaicOn=已是原版无需处理；NotFound/Error 同样尝试还原（.bak 可救砖）
                 bool staticNeedsRestore = MosaicPatcher.Inspect(dll) != MosaicPatcher.InspectState.MosaicOn;
-                bool staticRestored = staticNeedsRestore && TryRestoreStaticPatch(dll, backup, sha, temp);
+                string restoreNote = "";
+                bool staticRestored = false;
+                if (staticNeedsRestore)
+                    staticRestored = TryRestoreStaticPatch(dll, backup, sha, temp, out restoreNote);
 
                 if (removedPlugin)
-                    return new PatchResult { Outcome = PatchOutcome.PluginRemoved, StaticRestored = staticRestored };
+                    return new PatchResult { Outcome = PatchOutcome.PluginRemoved, StaticRestored = staticRestored, ManifestNote = restoreNote };
                 if (staticRestored)
-                    return new PatchResult { Outcome = PatchOutcome.Succeeded };
+                    return new PatchResult { Outcome = PatchOutcome.Succeeded, ManifestNote = restoreNote };
                 return new PatchResult { Outcome = PatchOutcome.AlreadyApplied };
             }
         }
@@ -561,14 +575,23 @@ namespace AicNoMosaic
         /// 优先进 .bak 直接还原（对未知/损坏状态的 dll 也能救砖）；
         /// 无 .bak 时用 dnlib 把补丁点翻回马赛克开启。返回是否做了实质还原。
         /// </summary>
-        private static bool TryRestoreStaticPatch(string dll, string backup, string sha, string temp)
+        private static bool TryRestoreStaticPatch(string dll, string backup, string sha, string temp, out string manifestNote)
         {
+            manifestNote = "";
             if (File.Exists(backup))
             {
                 File.Copy(backup, temp, true);
                 ReplaceAtomically(temp, dll);          // temp 被消费
                 TryDeleteFile(backup);
-                ShaManifest.TryRestoreOriginal(sha);   // 校验清单同参还原（原始哈希表）
+                if (!ShaManifest.TryRestoreOriginal(sha))
+                {
+                    // .orig 缺失或已过期（游戏更新过清单）：退回"只把目标条目哈希改回原值"，
+                    // 保住其它条目的当前版本记录，避免整份清单错位。
+                    string restoredSha = ShaManifest.ComputeFileSha256(dll);
+                    if (restoredSha != null)
+                        manifestNote = DescribeManifestOutcome(
+                            ShaManifest.UpdateEntry(sha, ShaManifest.ManagedEntry, restoredSha));
+                }
                 return true;
             }
 
@@ -579,7 +602,8 @@ namespace AicNoMosaic
                     ReplaceAtomically(temp, dll);
                     string newSha = ShaManifest.ComputeFileSha256(dll);
                     if (newSha != null)
-                        ShaManifest.TryUpdateEntry(sha, ShaManifest.ManagedEntry, newSha);
+                        manifestNote = DescribeManifestOutcome(
+                            ShaManifest.UpdateEntry(sha, ShaManifest.ManagedEntry, newSha));
                     return true;
                 default:
                     TryDeleteFile(temp);
@@ -599,6 +623,25 @@ namespace AicNoMosaic
         private static void TryDeleteFile(string path)
         {
             try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+
+        /// <summary>
+        /// 把清单更新结果翻译成状态栏/弹窗可见的提示。
+        /// 成功（Updated/Unchanged）返回空串保持静默；其余给出原因，避免"静默跳过清单更新"变成暗坑。
+        /// </summary>
+        private static string DescribeManifestOutcome(ShaManifest.UpdateOutcome outcome)
+        {
+            switch (outcome)
+            {
+                case ShaManifest.UpdateOutcome.ManifestMissing:
+                    return "（未找到 _sha.txt/hash.txt，跳过清单更新）";
+                case ShaManifest.UpdateOutcome.EntryMissing:
+                    return "（清单中无 Assembly-CSharp 条目，未写入）";
+                case ShaManifest.UpdateOutcome.IoError:
+                    return "（清单更新失败，游戏可能提示完整性校验失败）";
+                default:
+                    return "";
+            }
         }
 
         private void SetButtonsEnabled(bool enabled)
@@ -706,6 +749,23 @@ namespace AicNoMosaic
             }
         }
 
+        /// <summary>
+        /// 完整性清单只读体检：显示实际清单路径、目标条目值、逐条 SHA256 比对结果。
+        /// 只读 —— 不打补丁、不写清单，供"游戏报完整性校验失败"的用户自查。
+        /// </summary>
+        private void ShowShaManifestDiagnostics()
+        {
+            if (string.IsNullOrEmpty(_gameRoot) || !GameFiles.IsGameRoot(_gameRoot))
+            {
+                MessageBox.Show("请先选择游戏目录。", "错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            using (var form = new ShaManifestForm(_gameRoot))
+            {
+                form.ShowDialog(this);
+            }
+        }
+
         private static void OpenUrl(string url)
         {
             try { System.Diagnostics.Process.Start(url); } catch { }
@@ -716,8 +776,11 @@ namespace AicNoMosaic
             MessageBox.Show(
                 "补丁工具版本：" + AppVersion + "（C# WinForms 单文件重写）\n" +
                 "本工具仓库：dawn-lc/AliceInCradle_nomosaic_patch（fork 自 LhyCloud）\n" +
-                "补丁方式：dnlib 进程内修改 MosaicShower.FnDrawMosaic 返回值\n" +
-                "兼容游戏版本：0.21 及之后的版本（自动检测）",
+                "补丁方式：dnlib 4.5.0 进程内修改 MosaicShower.FnDrawMosaic 返回值\n" +
+                "清单维护：打完静态补丁后同步 _sha.txt 已有条目（不新增条目）+ 只读体检\n" +
+                "检测到 BepInEx 时改用运行时插件（免改游戏文件）\n" +
+                "兼容游戏版本：静态补丁已实测 0.23/0.24/0.27/0.28/0.29/0.30；其他版本自动定位、未逐一验证\n" +
+                "不含虚拟机检测绕过（上游 v1.3.0 的该功能未移植）",
                 "版本信息", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
