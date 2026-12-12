@@ -25,14 +25,25 @@ namespace AicPatchTester
 
         private static int Main(string[] args)
         {
+            // CI（en-US runner）与中文 Windows 控制台都按 UTF-8 输出，避免中文日志变乱码
+            try { Console.OutputEncoding = Encoding.UTF8; } catch { }
+
             if (args.Length == 0)
             {
                 Console.WriteLine("用法: AIC_patch_tester <Assembly-CSharp.dll> [more.dll ...]");
-                Console.WriteLine("  对每个 DLL 验证 MosaicPatcher 的定位/翻转/幂等逻辑。");
+                Console.WriteLine("      AIC_patch_tester --inspect <游戏根目录>    只读核对完整性清单（_sha.txt/hash.txt）");
+                Console.WriteLine("  对每个 DLL 验证 MosaicPatcher 的定位/翻转/幂等逻辑；清单合成用例总是先跑。");
                 return 2;
             }
 
+            // —— 只读清单核对模式（不写任何文件；CI 不用它）——
+            if (string.Equals(args[0], "--inspect", StringComparison.OrdinalIgnoreCase))
+                return RunInspectMode(args);
+
             int failures = 0;
+
+            // —— 清单合成用例：不依赖真实游戏目录，CI 里也一定跑 ——
+            failures += RunShaManifestSyntheticTests();
 
             // —— 合成用例：以第一个真实 DLL 为宿主改造出多返回点结构（不碰原文件）——
             if (args.Length > 0 && File.Exists(args[0]))
@@ -572,9 +583,9 @@ namespace AicPatchTester
 
                 // 断言真实样本格式：路径/哈希交替，Hash 均小写 64 hex。已有 Assembly 条目。
                 var fakeSha = new string('a', 64);
-                bool ok = AicNoMosaic.ShaManifest.TryUpdateEntry(
+                AicNoMosaic.ShaManifest.UpdateOutcome outcome = AicNoMosaic.ShaManifest.UpdateEntry(
                     testFile, AicNoMosaic.ShaManifest.ManagedEntry, fakeSha);
-                Expect("S1 更新已有条目成功", ok);
+                Expect("S1 更新已有条目成功", outcome == AicNoMosaic.ShaManifest.UpdateOutcome.Updated);
 
                 string[] after = File.ReadAllLines(testFile);
                 Expect("S2 行数不变", after.Length == beforeLines);
@@ -628,12 +639,15 @@ namespace AicPatchTester
                 Expect("S12 还原后与原始完全一致", restoredOk);
                 Expect("S13 .orig 已被消耗删除", !File.Exists(orig));
 
-                // S14 缺失条目的追加行为（合成清单）
+                // S14 缺失条目：只改不增（真实 0.30 清单恒含该条目，凭空追加反而可能触发校验失败）
                 string miniFile = Path.Combine(work, "_mini.txt");
-                File.WriteAllLines(miniFile, new[] { "Managed/other.dll", new string('0', 64) });
-                AicNoMosaic.ShaManifest.TryUpdateEntry(miniFile, AicNoMosaic.ShaManifest.ManagedEntry, fakeSha);
-                string mini = File.ReadAllText(miniFile);
-                Expect("S14 清单无该条目时追加到末尾", mini.Contains("\nManaged/Assembly-CSharp.dll\n"));
+                File.WriteAllText(miniFile, "Managed/other.dll" + "\n" + new string('0', 64) + "\n");
+                byte[] miniBefore = File.ReadAllBytes(miniFile);
+                AicNoMosaic.ShaManifest.UpdateOutcome miniOutcome = AicNoMosaic.ShaManifest.UpdateEntry(
+                    miniFile, AicNoMosaic.ShaManifest.ManagedEntry, fakeSha);
+                bool miniUnchanged = File.ReadAllBytes(miniFile).SequenceEqual(miniBefore);
+                Expect("S14 清单无该条目时返回 EntryMissing 且不追加",
+                    miniOutcome == AicNoMosaic.ShaManifest.UpdateOutcome.EntryMissing && miniUnchanged);
             }
             catch (Exception ex)
             {
@@ -646,6 +660,231 @@ namespace AicPatchTester
             }
             Console.WriteLine(_synthFailures == 0 ? "   [OK] ShaManifest 全部通过" : ("   有 " + _synthFailures + " 个失败"));
             return _synthFailures;
+        }
+
+        // ==================================================================
+        //  ShaManifest 合成回归（不依赖真实游戏目录，CI 里一定跑）
+        //  覆盖：双名回退 / 只改不增 / 无变更不写盘 / 大写哈希 / CRLF+奇数尾行
+        //        / Inspect 计数与越界防护 / .orig 恢复
+        // ==================================================================
+
+        private static int RunShaManifestSyntheticTests()
+        {
+            Console.WriteLine("== ShaManifest（合成清单：路径回退/只改不增/体检边界）");
+            _synthFailures = 0;
+            string work = Path.Combine(Path.GetTempPath(), "aic_sha_synth");
+            try
+            {
+                if (Directory.Exists(work)) Directory.Delete(work, true);
+                string streaming = Path.Combine(work, "StreamingAssets");
+                string managed = Path.Combine(work, "Managed");
+                Directory.CreateDirectory(streaming);
+                Directory.CreateDirectory(managed);
+
+                string realDll = Path.Combine(managed, "Assembly-CSharp.dll");
+                File.WriteAllBytes(realDll, new byte[] { 9, 8, 7, 6, 5 });
+                string realSha = AicNoMosaic.ShaManifest.ComputeFileSha256(realDll);
+                Expect("T0 真实文件 SHA256 可算（64 hex）", realSha != null && realSha.Length == 64);
+
+                // ---- T1 路径双名回退 ----
+                string primary = Path.Combine(streaming, "_sha.txt");
+                string fallback = Path.Combine(streaming, "hash.txt");
+                Expect("T1a 都没有 → 返回 _sha.txt 路径",
+                    string.Equals(AicNoMosaic.ShaManifest.FindManifestPath(streaming), primary, StringComparison.OrdinalIgnoreCase));
+                File.WriteAllText(fallback, "x" + Environment.NewLine);
+                Expect("T1b 只有 hash.txt → 回退 hash.txt",
+                    string.Equals(AicNoMosaic.ShaManifest.FindManifestPath(streaming), fallback, StringComparison.OrdinalIgnoreCase));
+                File.WriteAllText(primary, "x" + Environment.NewLine);
+                Expect("T1c 两者都有 → 优先 _sha.txt",
+                    string.Equals(AicNoMosaic.ShaManifest.FindManifestPath(streaming), primary, StringComparison.OrdinalIgnoreCase));
+                File.Delete(primary);
+                File.Delete(fallback);
+
+                // ---- T2 更新已有条目 ----
+                string manifest = Path.Combine(streaming, "_sha.txt");
+                string oldSha = new string('0', 64);
+                File.WriteAllText(manifest,
+                    "Managed/Assembly-CSharp.dll\n" + oldSha + "\n" +
+                    "Managed/other.dll\n" + new string('1', 64) + "\n", Utf8NoBom());
+                var t2 = AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T2a 更新已有条目 → Updated", t2 == AicNoMosaic.ShaManifest.UpdateOutcome.Updated);
+                string[] t2Lines = File.ReadAllLines(manifest);
+                Expect("T2b 目标哈希已更新", t2Lines.Length == 4 && t2Lines[1] == realSha);
+                Expect("T2c 其余行原样保留", t2Lines.Length == 4
+                    && t2Lines[0] == "Managed/Assembly-CSharp.dll"
+                    && t2Lines[2] == "Managed/other.dll"
+                    && t2Lines[3] == new string('1', 64));
+                byte[] t2Bytes = File.ReadAllBytes(manifest);
+                Expect("T2d 无 BOM 且无 CRLF",
+                    !(t2Bytes.Length >= 3 && t2Bytes[0] == 0xEF && t2Bytes[1] == 0xBB && t2Bytes[2] == 0xBF)
+                    && !Encoding.UTF8.GetString(t2Bytes).Contains("\r"));
+                Expect("T2e .orig 首次备份已生成", File.Exists(manifest + ".orig"));
+
+                // ---- T3 无目标条目：只改不增 ----
+                string mini = Path.Combine(streaming, "_mini.txt");
+                File.WriteAllText(mini, "Managed/other.dll\n" + new string('2', 64) + "\n", Utf8NoBom());
+                byte[] miniBefore = File.ReadAllBytes(mini);
+                var t3 = AicNoMosaic.ShaManifest.UpdateEntry(mini, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T3a 无该条目 → EntryMissing", t3 == AicNoMosaic.ShaManifest.UpdateOutcome.EntryMissing);
+                Expect("T3b 清单字节完全不变", File.ReadAllBytes(mini).SequenceEqual(miniBefore));
+                Expect("T3c 不生成 .orig", !File.Exists(mini + ".orig"));
+
+                // ---- T4 清单不存在 ----
+                string noManifest = Path.Combine(streaming, "_none.txt");
+                var t4 = AicNoMosaic.ShaManifest.UpdateEntry(noManifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T4 清单不存在 → ManifestMissing 且不创建文件",
+                    t4 == AicNoMosaic.ShaManifest.UpdateOutcome.ManifestMissing && !File.Exists(noManifest));
+
+                // ---- T5 大写哈希视作相同（Unchanged，不写盘）----
+                File.WriteAllText(manifest, "Managed/Assembly-CSharp.dll\n" + realSha.ToUpperInvariant() + "\n", Utf8NoBom());
+                DateTime beforeWrite = File.GetLastWriteTimeUtc(manifest);
+                var t5 = AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T5a 大写哈希等同 → Unchanged", t5 == AicNoMosaic.ShaManifest.UpdateOutcome.Unchanged);
+                Expect("T5b 未触碰文件（mtime 不变）", File.GetLastWriteTimeUtc(manifest) == beforeWrite);
+
+                // ---- T6 幂等：连续写同值，第二次 Unchanged ----
+                var t6a = AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                var t6b = AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T6 连续写同值：两次都 Unchanged",
+                    t6a == AicNoMosaic.ShaManifest.UpdateOutcome.Unchanged
+                    && t6b == AicNoMosaic.ShaManifest.UpdateOutcome.Unchanged);
+
+                // ---- T7 CRLF + 奇数尾行 ----
+                string crlf = Path.Combine(streaming, "_crlf.txt");
+                File.WriteAllText(crlf,
+                    "Managed/Assembly-CSharp.dll\r\n" + oldSha + "\r\n// 尾部注释行\r\n", Utf8NoBom());
+                var t7 = AicNoMosaic.ShaManifest.UpdateEntry(crlf, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                string t7Text = File.ReadAllText(crlf);
+                var t7Report = AicNoMosaic.ShaManifest.Inspect(crlf, work);
+                Expect("T7a CRLF 清单可更新（Updated）", t7 == AicNoMosaic.ShaManifest.UpdateOutcome.Updated);
+                Expect("T7b 写回统一 LF 且奇数尾行原样保留",
+                    !t7Text.Contains("\r") && t7Text.Contains("// 尾部注释行"));
+                Expect("T7c 体检报告标出奇数尾行（条目数=1）",
+                    t7Report.OddTrailingLine && t7Report.EntryCount == 1);
+
+                // ---- T8 Inspect 计数与越界防护 ----
+                File.WriteAllBytes(Path.Combine(managed, "other.dll"), new byte[] { 1, 1, 1 });
+                string bigManifest = Path.Combine(streaming, "_big.txt");
+                var bigLines = new List<string>
+                {
+                    "Managed/Assembly-CSharp.dll", realSha,
+                    "Managed/other.dll", new string('0', 64),
+                    "Managed/missing.dll", new string('0', 64),
+                    "../../evil.dll", new string('0', 64),
+                    "C:/Windows/notepad.exe", new string('0', 64),
+                };
+                File.WriteAllText(bigManifest, string.Join("\n", bigLines) + "\n", Utf8NoBom());
+                var t8 = AicNoMosaic.ShaManifest.Inspect(bigManifest, work);
+                Expect("T8a 条目数 = 5", t8.EntryCount == 5);
+                Expect("T8b 不一致 = 1（other.dll）",
+                    t8.MismatchedCount == 1 && t8.Mismatched.Count == 1
+                    && t8.Mismatched[0].StartsWith("Managed/other.dll", StringComparison.Ordinal));
+                Expect("T8c 读不到 = 1（missing.dll）", t8.UnreadableCount == 1);
+                Expect("T8d 非法 = 2（.. 段与绝对路径）", t8.InvalidCount == 2);
+                Expect("T8e 目标条目存在且与磁盘一致",
+                    t8.TargetEntryPresent && t8.TargetEntryHash == realSha && t8.TargetEntryActualHash == realSha);
+                Expect("T8f 体检只读（不产生 .orig/.tmp_aic_sha）",
+                    !File.Exists(bigManifest + ".orig") && !File.Exists(bigManifest + ".tmp_aic_sha"));
+
+                // ---- T9 .orig 恢复（正常：备份与当前清单只差目标哈希行）----
+                string manifestOrig = manifest + ".orig";
+                if (File.Exists(manifestOrig)) File.Delete(manifestOrig);
+                File.WriteAllText(manifest,
+                    "Managed/Assembly-CSharp.dll\n" + oldSha + "\n" + "Managed/other.dll\n" + new string('1', 64) + "\n",
+                    Utf8NoBom());
+                var t9u = AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T9a 更新时生成配套 .orig", t9u == AicNoMosaic.ShaManifest.UpdateOutcome.Updated && File.Exists(manifestOrig));
+                Expect("T9b .orig 仍对应当前清单 → 恢复成功", AicNoMosaic.ShaManifest.TryRestoreOriginal(manifest));
+                Expect("T9c 恢复后 .orig 被消耗", !File.Exists(manifestOrig));
+                Expect("T9d 恢复后哈希回到旧值", File.ReadAllLines(manifest)[1] == oldSha);
+                Expect("T9e 无 .orig → 返回 false 且不改文件", !AicNoMosaic.ShaManifest.TryRestoreOriginal(manifest));
+
+                // ---- T10 过期 .orig（模拟游戏更新替换了清单）：拒绝还原，且更新时刷新备份 ----
+                File.WriteAllText(manifest,
+                    "Managed/Assembly-CSharp.dll\n" + oldSha + "\n" + "Managed/other.dll\n" + new string('1', 64) + "\n",
+                    Utf8NoBom());
+                AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                // 游戏更新：清单其它行变了（新版本内容），目标条目回到原版哈希
+                File.WriteAllText(manifest,
+                    "Managed/Assembly-CSharp.dll\n" + oldSha + "\n" + "Managed/other.dll\n" + new string('3', 64) + "\n",
+                    Utf8NoBom());
+                Expect("T10a .orig 与当前清单不一致 → 拒绝还原（不拿旧表覆盖新表）",
+                    !AicNoMosaic.ShaManifest.TryRestoreOriginal(manifest));
+                Expect("T10b 拒绝还原后清单未被改动（仍是新版本的 other 哈希）",
+                    File.ReadAllLines(manifest)[3] == new string('3', 64) && File.Exists(manifestOrig));
+                var t10u = AicNoMosaic.ShaManifest.UpdateEntry(manifest, AicNoMosaic.ShaManifest.ManagedEntry, realSha);
+                Expect("T10c 过期 .orig 会被刷新为当前清单的备份",
+                    t10u == AicNoMosaic.ShaManifest.UpdateOutcome.Updated
+                    && File.ReadAllLines(manifestOrig)[3] == new string('3', 64)
+                    && File.ReadAllLines(manifestOrig)[1] == oldSha);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("   [FAIL] ShaManifest 合成测试异常: " + ex.Message);
+                _synthFailures++;
+            }
+            finally
+            {
+                try { if (Directory.Exists(work)) Directory.Delete(work, true); } catch { }
+            }
+            Console.WriteLine(_synthFailures == 0 ? "   [OK] ShaManifest 合成用例全部通过" : ("   有 " + _synthFailures + " 个失败"));
+            return _synthFailures;
+        }
+
+        private static UTF8Encoding Utf8NoBom()
+        {
+            return new UTF8Encoding(false);
+        }
+
+        // ==================================================================
+        //  只读清单核对（--inspect <游戏根目录>）：不写任何文件，CI 不用
+        // ==================================================================
+
+        private static int RunInspectMode(string[] args)
+        {
+            if (args.Length < 2)
+            {
+                Console.WriteLine("用法: AIC_patch_tester --inspect <游戏根目录>");
+                return 2;
+            }
+
+            string root = args[1];
+            string dataDir = Path.Combine(root, "AliceInCradle_Data");
+            string manifest = AicNoMosaic.ShaManifest.FindManifestPath(Path.Combine(dataDir, "StreamingAssets"));
+            Console.WriteLine("== 完整性清单只读核对 ==");
+            Console.WriteLine("游戏根目录: " + root);
+            Console.WriteLine("清单文件  : " + manifest);
+            Console.WriteLine("基准目录  : " + dataDir);
+
+            AicNoMosaic.ShaManifest.ManifestReport r = AicNoMosaic.ShaManifest.Inspect(manifest, dataDir);
+            if (!r.Found)
+            {
+                Console.WriteLine("结论: 未找到清单文件（该版本可能不做完整性校验）");
+                return 0;
+            }
+
+            Console.WriteLine("条目总数  : " + r.EntryCount);
+            Console.WriteLine("哈希不一致: " + r.MismatchedCount);
+            Console.WriteLine("读不到文件: " + r.UnreadableCount);
+            Console.WriteLine("非法条目  : " + r.InvalidCount);
+            Console.WriteLine("奇数尾行  : " + (r.OddTrailingLine ? "是" : "否"));
+            Console.WriteLine("目标条目  : " + (r.TargetEntryPresent ? "存在" : "缺失"));
+            if (r.TargetEntryPresent)
+            {
+                Console.WriteLine("  清单记录: " + (r.TargetEntryHash ?? "(无)"));
+                Console.WriteLine("  磁盘实际: " + (r.TargetEntryActualHash ?? "(读取失败)"));
+            }
+            PrintList("不一致", r.Mismatched, r.MismatchedCount);
+            PrintList("读不到", r.Unreadable, r.UnreadableCount);
+            PrintList("非法", r.Invalid, r.InvalidCount);
+            return 0;
+        }
+
+        private static void PrintList(string title, List<string> items, int total)
+        {
+            if (total == 0) return;
+            Console.WriteLine(title + "（共 " + total + " 条" + (total > items.Count ? "，仅列前 " + items.Count : "") + "）：");
+            foreach (string item in items) Console.WriteLine("  " + item);
         }
 
         private static bool BuildSynthetic(string hostDll, string outPath, Action<CilBody> filler)
