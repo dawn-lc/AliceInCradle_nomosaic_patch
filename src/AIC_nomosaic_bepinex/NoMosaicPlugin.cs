@@ -8,17 +8,22 @@ using HarmonyLib;
 namespace AicNoMosaic.BepInEx
 {
     /// <summary>
-    /// Alice In Cradle 去马赛克 BepInEx 插件（v2.5.2）。
-    /// ① 运行时拦截 nel.MosaicShower.FnDrawMosaic —— 游戏更新免重打，删除即还原。
-    /// ② 内置资源替换（ResourceReplacer）：按 Replace 目录文件名关键字，
-    ///    替换 AssetBundle.LoadAsset 加载的 Texture2D/Sprite，放图即生效，删图即还原。
+    /// Alice In Cradle 去马赛克 BepInEx 插件（v2.6.0）。
+    ///
+    /// 运行期修改全部走 Harmony（见 HookBootstrap / ResourceReplacer）：
+    ///  - 去码：Prefix 短路 nel.MosaicShower.FnDrawMosaic（游戏更新免重打，删除即还原）；
+    ///  - 资源替换：引擎加载层（AssetBundle.LoadAsset 非泛型重载、AssetBundleRequest.asset）
+    ///    + 游戏包装层（XX.MImage 构造器换纹理）双层拦截，放图即生效、删图即还原。
+    ///
+    /// 目标定位不做"手搓扫描"：TargetResolver 三级回退（Type.GetType / 已加载程序集 /
+    /// AccessTools.TypeByName / 短名后缀），每个钩子独立失败并打印目标签名，缺失只降级不影响其它功能。
     /// </summary>
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public sealed class NoMosaicPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "me.dawnlc.aic.nomosaic";
         public const string PluginName = "AIC NoMosaic";
-        public const string PluginVersion = "2.5.2";
+        public const string PluginVersion = "2.6.0";
 
         internal ConfigEntry<bool> Enabled;
         internal ConfigEntry<bool> ReplaceEnabled;
@@ -54,17 +59,16 @@ namespace AicNoMosaic.BepInEx
                 "Enabled",
                 true,
                 "内置资源替换总开关。把 PNG 放到 BepInEx/plugins/AIC_NoMosaic_Resources/Replace/，" +
-                "文件名（去扩展名）作为资源关键字，命中 AssetBundle.LoadAsset 加载的 " +
-                "Texture2D/Sprite 即替换，删除图片即还原。");
+                "文件名（去扩展名）作为资源关键字，命中被加载的 Texture2D/Texture 即替换，删除图片即还原。");
             ReplaceDump = Config.Bind(
                 "ResourceReplace",
                 "DumpLoadedTextures",
                 false,
-                "排查用：把游戏经 AssetBundle.LoadAsset 加载的 Texture2D/Sprite 首次导出为 PNG 到 " +
+                "排查用：把游戏加载的 Texture2D/Sprite 首次导出为 PNG 到 " +
                 "BepInEx/plugins/AIC_NoMosaic_Resources/Dump/（文件名即资源名）。确认资源名后请关闭。");
-            SyncResourceReplacer();
-            ReplaceEnabled.SettingChanged += (s, e) => SyncResourceReplacer();
-            ReplaceDump.SettingChanged += (s, e) => SyncResourceReplacer();
+            ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
+            ReplaceEnabled.SettingChanged += (s, e) => ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
+            ReplaceDump.SettingChanged += (s, e) => ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
 
             // 依赖缺失补装钩子：游戏自研组件（unsafeAssem 等）走 Managed/ 目录
             AppDomain.CurrentDomain.AssemblyResolve += (s, e) =>
@@ -78,49 +82,18 @@ namespace AicNoMosaic.BepInEx
                     : null;
             };
 
-            ApplyPatch();
-        }
-
-        private void ApplyPatch()
-        {
-            var logger = Logger;
-            var harmony = new Harmony(PluginGuid);
-            try
-            {
-                Assembly asm = Assembly.Load("Assembly-CSharp");
-                Type type = asm.GetType("nel.MosaicShower", true);
-                MethodBase target = AccessTools.Method(type, "FnDrawMosaic")
-                    ?? throw new MissingMethodException(type.FullName, "FnDrawMosaic");
-
-                NoMosaicPatch.SkipOriginal = Enabled.Value;
-                harmony.Patch(target,
-                    prefix: new HarmonyMethod(AccessTools.Method(typeof(NoMosaicPatch), nameof(NoMosaicPatch.Prefix))));
-
-                logger.LogInfo(PluginName + " " + PluginVersion + " 已注入，去码" +
-                    (Enabled.Value ? "生效" : "已停用"));
-            }
-            catch (Exception ex)
-            {
-                logger.LogError("注入失败（游戏版本可能不兼容）：" + ex.Message);
-            }
-
-            // 资源替换独立挂载：与去码互不影响，失败只记日志
-            ResourceReplacer.Install(harmony, logger);
-        }
-
-        private void SyncResourceReplacer()
-        {
-            ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
+            HookBootstrap.Install(Logger);
         }
     }
 
+    /// <summary>去码 Prefix：开 → 返回 false 跳过原方法（不画码）；关 → 放行原逻辑。</summary>
     internal static class NoMosaicPatch
     {
         public static volatile bool SkipOriginal;
 
         public static bool Prefix()
         {
-            return !SkipOriginal;   // 去码开 → false 跳过原方法（不画码）；关 → 放行
+            return !SkipOriginal;
         }
     }
 }
