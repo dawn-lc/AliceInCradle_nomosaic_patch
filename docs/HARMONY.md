@@ -1,4 +1,4 @@
-# Harmony 钩子设计与反编译依据（插件 v2.6）
+# Harmony 钩子设计与反编译依据（插件 v2.9）
 
 > 适用对象：`src/AIC_nomosaic_bepinex`（BepInEx 5 运行时插件）。
 > 证据来源：2026-12-13 对真实 0.30 安装（`E:\Game\AliceInCradle\AliceInCradle_ver030`）的
@@ -113,3 +113,105 @@ XX.MTI.LoadImage(name) -> XX.MImage          // 纹理包装对象：字段 Tx_ 
 - **静态工具**：没有运行时，只能 dnlib。
 - **字段/原生代码**：Harmony 只能改托管方法；改字段要走反射，改原生代码要 MonoMod/驱动级手段。
 - **泛型/协程/async**：泛型要挂定义（本项目刻意避免）、协程/async 要挂状态机 `MoveNext`。
+
+## 7. 游戏原生设置界面注入（v2.9）
+
+目标：不额外做 UI，直接复用游戏自己的设置页——玩家在「设置 → 基础设置/游戏难度」页
+就能开关去码 / 资源替换 / Dump，和原生设置一起保存。
+
+### 7.1 渲染管线（反编译 0.30 实证）
+
+```text
+nel.UiCFG..ctor
+  → 每个 CATEG 调 PrepareEntries(List<CfgEntry>, CATEG, ref bool)   // 组装该页的行
+  → fineTabVisibility / createBoxDesignerContentMain(Designer, CATEG)
+      → 遍历 AAEntry[categ]，逐行调 CfgEntry.CreateTo(...)            // 行由游戏自己画
+```
+
+所以注入点在 `PrepareEntries` 的 **postfix**：判断 `categ == CATEG.general(0)` 后
+往传入的 `List<CfgEntry>` 里追加自己的 `CfgEntry`，后续渲染全走游戏原生路径。
+
+行的构造用 `nel.CfgEntry` 的 `(string key, float, Func<bool> getter)` 构造器
+（内部会置 `checkbox_mode = 1`、`sliderw_sml = true`），再调一次 `DescDisEn()`
+把描述键设为 `TX.Get("Disabled") / TX.Get("Enabled")`，即"禁用 / 启用"两档。
+
+### 7.2 两个必须踩过的坑
+
+**坑 1：行标题是空的。** `CfgEntry.getTextContentTo(STB)` 会用 `p_tx_key`
+（我们设成 `"Config_" + key`）去当前语言家族查文本，查不到就渲染成空白。
+修法是在 `getTextContentTo` 的 **prefix** 里把 `Config_<key>` 注册进语言表：
+
+- 家族对象要用 `XX.TX.getCurrentFamily()`（静态方法）拿 **当前语言**的那一个；
+- `XX.TX.TxCon / TxConDef / TxConEng` 三个静态字段都是 **非 public**，用
+  `BindingFlags.Public | NonPublic | Static` 才取得到（这是最初"注册了却没生效"的原因）；
+- `TXFamily.Add(TX)` 的 IL 就是 `OTx[tx.title] = tx`，**同 key 会覆盖**，
+  所以不需要先 `Get` 判重，直接构造 `TX` + `setContent(label)` + `Add` 即可；
+- `getCurrentFamily()` 只返回当前语言，切换语言后重开设置页会重新走这条 prefix，
+  所以三个家族都注册一遍最稳（中文/英文/默认）。
+
+**坑 2：三行都显示"禁用"。** 行值来自构造器传入的 `Func<bool>` getter，
+最初 getter 里读 `NoMosaicPlugin.Instance.Enabled.Value`——而 BepInEx 插件对象
+（MonoBehaviour）在场景切换后会被销毁，标题场景里 `Instance` 已是 `null`，
+于是三个 getter 全返回 `false`。
+修法：配置项本身（`ConfigEntry<bool>`）用 **静态字段** 持有，读写都走静态方法
+`NoMosaicPlugin.GetToggle / ApplyUiToggleStatic`，不依赖插件对象存活。
+
+### 7.3 值变更
+
+`CreateTo` 把 `DsnDataSlider.title` 设成 `entry.key`；玩家改值触发
+`aBtnMeter.fnChanged → UiCFG.changeConfigValue(title, cur, this)`。
+在 `UiCFG.changeConfigValue` 的 **prefix** 里按 key 拦截（`aic_no_mosaic` /
+`aic_replace` / `aic_dump`），写配置 + 立即生效 + `Config.Save()`，
+并置 `__result = true`、返回 `false` 跳过原方法（原方法是 key 哈希大 switch，
+未知 key 只会打一条 `不明なコンフィグ指定` 日志）。
+
+### 7.4 文案本地化
+
+游戏里语言家族不是"一个"，0.30 实测有 6 个：
+`en` / `th` / `ko-kr` / `zh-cn` / `zh-tc` / `_（日文，默认）`。
+
+所以注册文案时要**遍历全部家族**（`XX.TX.getWholeTextFamilyObject()` 返回的 BDic，
+按 key 取 indexer），再按每个家族自己的 `key / simple_name / full_name_ / is_english / is_default` 判断语种，写入对应语言的行标题：
+
+| 语种 | 行标题（去码 / 替换 / 导出） |
+|---|---|
+| 简中 | AIC 去除马赛克 / AIC 替换贴图 / AIC 导出贴图 |
+| 繁中 | AIC 移除馬賽克 / AIC 替換貼圖 / AIC 匯出貼圖 |
+| 日文 | AIC モザイク除去 / AIC テクスチャ置換 / AIC テクスチャ書き出し |
+| 韩文 | AIC 모자이크 제거 / AIC 텍스처 교체 / AIC 텍스처 덤프 |
+| 英文 | AIC Remove Mosaic / AIC Replace Textures / AIC Dump Textures |
+
+只往 `TxCon/TxConDef/TxConEng` 三个静态字段注册是不够的——`ko-kr / th / zh-tc` 那三个家族不在其中，切语言后标题会变空白。桥命令 `FAMS` 可打印每个家族的
+语种判定与已注册文案，用来核对。
+
+### 7.5 运行验证
+
+[../docs/assets/settings-ui.png](assets/settings-ui.png) 是 0.30 实机截图：
+三行标题、开关状态（启用/启用/禁用）与配置文件一致；
+点击后 `Enabled` 立刻从 `true` 变 `false` 并落盘，重开设置页显示同步。
+
+## 8. 调试文件桥（v2.9，默认关闭）
+
+默认关闭（`[Debug] EnableFileBridge = false`）。开启后插件在主线程 **每 10 帧**
+看一次 `BepInEx/AIC_debug_cmd.txt`：把文件里的命令逐行执行，结果写到
+`BepInEx/AIC_debug_out.txt` 并以 `##END##` 结尾；`AIC_debug_state.txt` 是心跳。
+
+为什么不用 TCP + 后台线程：一是排查期游戏进程曾多次"莫名消失"（最后定位为**启动方式**
+把游戏挂在了调用方的作业对象里，命令结束即被杀，与插件无关）；二是文件桥不需要端口、
+不需要线程，桥内命令全在 Unity 主线程执行，读写的都是引擎 API，没有跨线程安全问题。
+
+命令一览（`HELP` 可查）：
+
+| 命令 | 作用 |
+|---|---|
+| `PING` / `FRAME` / `STATE` / `HANDLES` | 版本、帧号、插件与补丁状态、已绑定句柄 |
+| `TYPES <子串> [上限]` / `MEMBERS <类型全名>` / `FIND <类型名>` | 反射查类型、成员、场景内活动对象（`FIND` 会把命中对象绑定成 `@objN`） |
+| `GET <表达式>` / `SET <表达式> = <表达式>` / `DUMP <表达式>` | 迷你表达式求值：`@句柄`、`类型全名`、`.字段`、`.方法(参数)`、`[下标]` |
+| `HANDLE <名字> <表达式>` | 把表达式结果绑定成 `@名字` |
+| `UI.STATE` / `UI.ENTRIES <categ>` / `UI.BUILD` / `UI.CLICK <key>` | 设置界面实例、某页的行清单、按 key 触发值变更 |
+| `UI.CFG` | 自动找标题控制器并打开游戏设置界面（不依赖键鼠/截图） |
+| `SHOT <绝对路径>` / `SHOT.FILE <路径>` | 走 `ScreenCapture.CaptureScreenshot` 截图（不依赖窗口位置/焦点） |
+
+限制：`UI.CLICK` 是直接调 `changeConfigValue`，绕过控件自身的重绘，所以截图里
+那一行不会立刻变色（配置已改，重开设置页即同步）；玩家真实操作走控件，不存在这个问题。
+

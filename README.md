@@ -35,6 +35,8 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
  - v2.6 起钩子统一为"容错定位 + 分层钩子 + 补丁清单日志"：目标缺失只降级对应功能，
    启动日志会列出"已挂载/未挂载/Harmony 生效方法"，排障不再靠猜（见 docs/HARMONY.md）
  - 开关热切换：BepInEx/config/me.dawnlc.aic.nomosaic.cfg 或 ConfigurationManager(F1)
+ - 游戏内设置界面（v2.9+）：「设置 → 基础设置/游戏难度」页末尾注入三行
+   （去码 / 资源替换 / Dump），开关即时生效并写回配置，和原生设置一起保存
  - 内置资源替换（v2.5+）：把 PNG 放进 BepInEx/plugins/AIC_NoMosaic_Resources/Replace/，
    文件名（去扩展名）即资源关键字；v2.6 起覆盖引擎加载层（含泛型 AssetBundle.LoadAsset
    的实际落点）、异步资产与纹理包装层，命中会写日志，
@@ -78,6 +80,15 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 **Q：想在虚拟机里玩？**
 本工具**不提供**虚拟机检测绕过（理由见 [docs/UPSTREAM.md](docs/UPSTREAM.md)）。
 确有需要请使用上游 v1.3.0 的 `-vm install` 流程，风险与后果由该方案承担。
+
+**Q：怎么在游戏里开关这些功能？**
+装了插件后，进「设置 → 基础设置/游戏难度」页，最下面三行就是
+`AIC 去除马赛克`（去码）、`AIC 替换贴图`（资源替换）、`AIC 导出贴图`（导出资源）
+（文案按游戏语言自动切换：中/繁/日/韩/英 + 泰语回退英文）；
+用方向键选中、←/→ 或 Z 切换，改动会立刻生效并写入
+`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（和配置管理器是同一份配置）。
+
+![游戏内设置界面里的 AIC NoMosaic 三行](docs/assets/settings-ui.png)
 
 **Q：游戏更新后补丁失效？**
 静态补丁会被更新覆盖，重新安装一次即可；装了 BepInEx 的玩家用插件方式（不改游戏文件），更新后仍然生效。

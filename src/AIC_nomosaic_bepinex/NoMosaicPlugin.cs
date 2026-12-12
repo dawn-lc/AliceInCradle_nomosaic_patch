@@ -8,7 +8,7 @@ using HarmonyLib;
 namespace AicNoMosaic.BepInEx
 {
     /// <summary>
-    /// Alice In Cradle 去马赛克 BepInEx 插件（v2.6.0）。
+    /// Alice In Cradle 去马赛克 BepInEx 插件（v2.9.0）。
     ///
     /// 运行期修改全部走 Harmony（见 HookBootstrap / ResourceReplacer）：
     ///  - 去码：Prefix 短路 nel.MosaicShower.FnDrawMosaic（游戏更新免重打，删除即还原）；
@@ -23,16 +23,26 @@ namespace AicNoMosaic.BepInEx
     {
         public const string PluginGuid = "me.dawnlc.aic.nomosaic";
         public const string PluginName = "AIC NoMosaic";
-        public const string PluginVersion = "2.6.0";
+        public const string PluginVersion = "2.9.0";
 
         internal ConfigEntry<bool> Enabled;
         internal ConfigEntry<bool> ReplaceEnabled;
         internal ConfigEntry<bool> ReplaceDump;
         internal static NoMosaicPlugin Instance { get; private set; }
 
+        // 静态引用：插件 MonoBehaviour 可能随场景切换被销毁，而设置界面/补丁仍需读写配置，
+        // 所以配置项本身（BepInEx ConfigEntry）用静态字段持有，不依赖对象实例存活。
+        internal static ConfigEntry<bool> StaticEnabled;
+        internal static ConfigEntry<bool> StaticReplace;
+        internal static ConfigEntry<bool> StaticDump;
+        internal static ConfigFile StaticConfig;
+        internal static ManualLogSource StaticLog;
+
         private void Awake()
         {
             Instance = this;
+            StaticConfig = Config;
+            StaticLog = Logger;
 
             // 跨版本排障：一行环境指纹（BepInEx 程序集版本 + Unity 引擎版本）。
             // 用户回报问题时只需取此行 + 首条 Error；失败不打断初始化。
@@ -50,6 +60,7 @@ namespace AicNoMosaic.BepInEx
                 true,
                 "去马赛克总开关。可直接编辑 BepInEx/config/" + PluginGuid + ".cfg，" +
                 "或用 BepInEx ConfigurationManager（F1）热切换。");
+            StaticEnabled = Enabled;
             NoMosaicPatch.SkipOriginal = Enabled.Value;
             Enabled.SettingChanged += (s, e) => NoMosaicPatch.SkipOriginal = Enabled.Value;
 
@@ -66,6 +77,8 @@ namespace AicNoMosaic.BepInEx
                 false,
                 "排查用：把游戏加载的 Texture2D/Sprite 首次导出为 PNG 到 " +
                 "BepInEx/plugins/AIC_NoMosaic_Resources/Dump/（文件名即资源名）。确认资源名后请关闭。");
+            StaticReplace = ReplaceEnabled;
+            StaticDump = ReplaceDump;
             ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
             ReplaceEnabled.SettingChanged += (s, e) => ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
             ReplaceDump.SettingChanged += (s, e) => ResourceReplacer.Configure(ReplaceEnabled.Value, ReplaceDump.Value, Logger);
@@ -83,6 +96,67 @@ namespace AicNoMosaic.BepInEx
             };
 
             HookBootstrap.Install(Logger);
+
+            // 调试用本地 RPC（默认关闭；开启后可在不依赖截图的情况下读状态/调方法）
+            DebugBridge.Start(Config, Logger);
+        }
+
+
+
+        /// <summary>
+        /// 游戏内设置界面（SettingsUi 注入的行）回调：把开关写回插件配置并立即生效，
+        /// 同时落盘到 BepInEx 配置文件，下次启动保持一致。
+        /// </summary>
+        internal void ApplyUiToggle(string key, bool on)
+        {
+            ApplyUiToggleStatic(key, on);
+        }
+
+        /// <summary>读取某个开关的当前值（不依赖插件对象存活）。</summary>
+        internal static bool GetToggle(string key)
+        {
+            if (key == "aic_no_mosaic") return StaticEnabled != null && StaticEnabled.Value;
+            if (key == "aic_replace") return StaticReplace != null && StaticReplace.Value;
+            if (key == "aic_dump") return StaticDump != null && StaticDump.Value;
+            return false;
+        }
+
+        /// <summary>设置界面回调：写入配置、立即生效、并落盘（不依赖插件对象存活）。</summary>
+        internal static bool ApplyUiToggleStatic(string key, bool on)
+        {
+            ConfigEntry<bool> entry;
+            if (key == "aic_no_mosaic")
+            {
+                entry = StaticEnabled;
+                NoMosaicPatch.SkipOriginal = on;
+            }
+            else if (key == "aic_replace")
+            {
+                entry = StaticReplace;
+            }
+            else if (key == "aic_dump")
+            {
+                entry = StaticDump;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (entry != null) entry.Value = on;
+
+            if (key == "aic_replace" || key == "aic_dump")
+                ResourceReplacer.Configure(GetToggle("aic_replace"), GetToggle("aic_dump"), StaticLog);
+
+            try
+            {
+                if (StaticConfig != null) StaticConfig.Save();
+            }
+            catch (Exception ex)
+            {
+                if (StaticLog != null) StaticLog.LogWarning("设置界面保存配置失败：" + ex.Message);
+            }
+            return true;
         }
     }
 

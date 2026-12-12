@@ -36,6 +36,7 @@ namespace AicNoMosaic.BepInEx
 
             InstallNoMosaic();
             ResourceReplacer.Install(Harmony, log);
+            SettingsUi.Install(Harmony, log);
 
             if (Installed.Count > 0) log.LogInfo("已挂载：" + string.Join("；", Installed));
             if (Failed.Count > 0) log.LogWarning("未挂载：" + string.Join("；", Failed));
