@@ -8,7 +8,7 @@ using HarmonyLib;
 namespace AicNoMosaic.BepInEx
 {
     /// <summary>
-    /// Alice In Cradle 去马赛克 BepInEx 插件（v2.9.0）。
+    /// Alice In Cradle 去马赛克 BepInEx 插件（v2.10.0）。
     ///
     /// 运行期修改全部走 Harmony（见 HookBootstrap / ResourceReplacer）：
     ///  - 去码：Prefix 短路 nel.MosaicShower.FnDrawMosaic（游戏更新免重打，删除即还原）；
@@ -23,7 +23,7 @@ namespace AicNoMosaic.BepInEx
     {
         public const string PluginGuid = "me.dawnlc.aic.nomosaic";
         public const string PluginName = "AIC NoMosaic";
-        public const string PluginVersion = "2.9.0";
+        public const string PluginVersion = "2.10.0";
 
         internal ConfigEntry<bool> Enabled;
         internal ConfigEntry<bool> ReplaceEnabled;

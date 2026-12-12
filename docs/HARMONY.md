@@ -114,10 +114,14 @@ XX.MTI.LoadImage(name) -> XX.MImage          // 纹理包装对象：字段 Tx_ 
 - **字段/原生代码**：Harmony 只能改托管方法；改字段要走反射，改原生代码要 MonoMod/驱动级手段。
 - **泛型/协程/async**：泛型要挂定义（本项目刻意避免）、协程/async 要挂状态机 `MoveNext`。
 
-## 7. 游戏原生设置界面注入（v2.9）
+## 7. 游戏原生设置界面：独立「插件设置」页（v2.10）
 
-目标：不额外做 UI，直接复用游戏自己的设置页——玩家在「设置 → 基础设置/游戏难度」页
-就能开关去码 / 资源替换 / Dump，和原生设置一起保存。
+目标：不额外做一套 UI 系统，而是在游戏设置界面里开一个**独立子页**（与游戏自带的
+「键位设置」同款交互）：玩家在「设置 → 基础设置/游戏难度」页底部点「插件设置」进入，
+页内是去码 / 资源替换 / Dump 三行 + 一个「返回」按钮；行仍由游戏的 `CfgEntry.CreateTo`
+绘制，配置仍走游戏自己的保存链。
+
+> v2.9 曾把三行直接追加在 general 页行尾；v2.10 改成独立页，避免与原生设置混排。
 
 ### 7.1 渲染管线（反编译 0.30 实证）
 
@@ -128,14 +132,15 @@ nel.UiCFG..ctor
       → 遍历 AAEntry[categ]，逐行调 CfgEntry.CreateTo(...)            // 行由游戏自己画
 ```
 
-所以注入点在 `PrepareEntries` 的 **postfix**：判断 `categ == CATEG.general(0)` 后
-往传入的 `List<CfgEntry>` 里追加自己的 `CfgEntry`，后续渲染全走游戏原生路径。
+注入点仍在 `PrepareEntries` 的 **postfix**：判断 `categ == CATEG.general(0)` 时构造
+我们的 `CfgEntry`（**不塞进**传进来的 `List<CfgEntry>`，否则会混进 general 页），存进
+自己的列表；页面内容由新增的 `InjectOwnPage` 用同一套 `CfgEntry.CreateTo` 铺进独立页。
 
 行的构造用 `nel.CfgEntry` 的 `(string key, float, Func<bool> getter)` 构造器
 （内部会置 `checkbox_mode = 1`、`sliderw_sml = true`），再调一次 `DescDisEn()`
 把描述键设为 `TX.Get("Disabled") / TX.Get("Enabled")`，即"禁用 / 启用"两档。
 
-### 7.2 两个必须踩过的坑
+### 7.2 三个必须踩过的坑
 
 **坑 1：行标题是空的。** `CfgEntry.getTextContentTo(STB)` 会用 `p_tx_key`
 （我们设成 `"Config_" + key`）去当前语言家族查文本，查不到就渲染成空白。
@@ -156,6 +161,14 @@ nel.UiCFG..ctor
 修法：配置项本身（`ConfigEntry<bool>`）用 **静态字段** 持有，读写都走静态方法
 `NoMosaicPlugin.GetToggle / ApplyUiToggleStatic`，不依赖插件对象存活。
 
+**坑 3：想直接往页签栏插第 8 个页签，会 NRE。** 页签栏是 `UiCFG..ctor` 里
+`ColumnRowNel.NCreateT<aBtnNel>(DsTabCR, "ctg_tab", "row_tab", idx, Atab_keys, fnCfgTopicChanged, ...)`
+**一次性按 key 数组**建的；运行时用 `RTabCR.Remake(keys8, "row_tab")` 追加，会在
+`aBtn.initializeSkin` 里空引用——因为 `Remake` 走容器泛型 `T = XX.aBtn`，造出来的是裸
+`aBtn`，而容器皮肤名 `row_tab` 只在 `nel.aBtnNel.makeButtonSkin` 的大 switch 里，裸 `aBtn`
+查不到 → `Skin == null` → `Skin.fine_flag = true` 直接 NRE（已实测堆栈）。除非重写整套
+容器工厂，否则不要在运行时改页签栏；改用 7.4 的独立子页方案。
+
 ### 7.3 值变更
 
 `CreateTo` 把 `DsnDataSlider.title` 设成 `entry.key`；玩家改值触发
@@ -165,7 +178,38 @@ nel.UiCFG..ctor
 并置 `__result = true`、返回 `false` 跳过原方法（原方法是 key 哈希大 switch，
 未知 key 只会打一条 `不明なコンフィグ指定` 日志）。
 
-### 7.4 生效时机（实测）
+### 7.4 独立子页（v2.10 实现）
+
+与游戏「键位设置」同款做法，全部走原生 API，不碰页签栏：
+
+```text
+UiCFG..ctor postfix
+  → InjectOwnPage：
+      BxOut.addTab("_DsmInner_AIC", w, h, w, h, true)     // 与 CATEG 页同款建页
+      UiCFG.setBoxMainStencil()；页 alignx = -1；BxOut.endTab(true, true)
+      BxOut.assignCurrentTargetTabManual(page)；页 alignx = 0；page.init()
+      逐行 CfgEntry.CreateTo(ui, BxOut, page, FD_fnShowDesc, FD_fnChangeConfigValue)
+      BxOut.addButton(DsnDataButton 返回按钮)
+      BxOut.assignCurrentTargetTabManual(null)
+      fineTabVisibility(CurShowingTab, false, true, false)  // 新 block 默认激活，必须收回
+  → createBoxDesignerContentMain postfix（categ == general）：
+      当前 tab 尾部 addButton(DsnDataButton「插件设置」，fnClick → 打开独立页)
+```
+
+打开：`fineTabVisibility(page, true, true, true)`（第 4 个参数 `hide_rtabCR = true` 隐藏页签栏，
+与「键位设置」一致）；返回：`fineTabVisibility("general", true, true)`。按钮文案走
+`TX.Get("Config_aic_open" / "Config_aic_back")`，与行标题同一套本地化逻辑。
+
+两个实现细节：
+
+- 自建页建好后是**激活状态**；若不立刻让当前页重新成为唯一激活页，三行会漏在当前页下方
+  （表现为“飘在 确认/取消 按钮上”）。修法：建完页调一次 4 参 `fineTabVisibility(当前页, ...)`。
+- 入口/返回按钮用 `XX.DsnDataButton` + `Designer.addButton`，字段
+  `name / title / skin_title / w / h / fnClick / fnHover / click_snd` 用反射填；`fnClick` 是
+  `XX.FnBtnBindings` 委托，用 `Delegate.CreateDelegate(delType, 静态方法)` 绑定即可
+  （参数用 `object` 接收，靠委托逆变兼容）。
+
+### 7.5 生效时机（实测）
 
 | 开关 | 生效方式 |
 |---|---|
@@ -177,7 +221,7 @@ nel.UiCFG..ctor
 玩家随后按「取消」只会回滚游戏自己的设置项，插件配置已经保存。若要严格跟随「确认/取消」，
 需要在标题页挂 `modeSubmit / modeCancel` 做补偿，当前版本没有做（按“开关即生效”设计）。
 
-### 7.5 文案本地化
+### 7.6 文案本地化
 
 游戏里语言家族不是"一个"，0.30 实测有 6 个：
 `en` / `th` / `ko-kr` / `zh-cn` / `zh-tc` / `_（日文，默认）`。
@@ -196,13 +240,15 @@ nel.UiCFG..ctor
 只往 `TxCon/TxConDef/TxConEng` 三个静态字段注册是不够的——`ko-kr / th / zh-tc` 那三个家族不在其中，切语言后标题会变空白。桥命令 `FAMS` 可打印每个家族的
 语种判定与已注册文案，用来核对。
 
-### 7.6 运行验证
+### 7.7 运行验证
 
-[../docs/assets/settings-ui.png](assets/settings-ui.png) 是 0.30 实机截图：
-三行标题、开关状态（启用/启用/禁用）与配置文件一致；
-点击后 `Enabled` 立刻从 `true` 变 `false` 并落盘，重开设置页显示同步。
+[assets/settings-ui.png](assets/settings-ui.png) 是 0.30 实机截图（独立「插件设置」页）：
+三行标题、开关状态（启用/启用/禁用）与「返回」按钮；
+`UI.SET` 走控件自身 `setValueAndCallFunc` 拨动后行立刻重绘、`Enabled` 同时从 `true` 变 `false`
+并落盘；`UI.TAB back` 返回 general 页、再点入口可反复进入；关闭设置后重新打开（新的 `UiCFG` 实例）
+入口与页面会按新实例重建，不会重复。
 
-## 8. 调试文件桥（v2.9，默认关闭）
+## 8. 调试文件桥（v2.10，默认关闭）
 
 默认关闭（`[Debug] EnableFileBridge = false`）。开启后插件在主线程 **每 10 帧**
 看一次 `BepInEx/AIC_debug_cmd.txt`：把文件里的命令逐行执行，结果写到
@@ -223,6 +269,7 @@ nel.UiCFG..ctor
 | `UI.STATE` / `UI.ENTRIES <categ>` / `UI.BUILD` / `UI.CLICK <key>` | 设置界面实例、某页的行清单、按 key 触发值变更 |
 | `UI.CFG` / `WAIT.CFG <ms>` | 打开游戏设置界面；`WAIT.CFG` 会等到标题就绪的那一刻再打开（实测 0.4–0.5s 返回） |
 | `UI.SET <key> <值>` | 走控件自身 `setValueAndCallFunc`（等同玩家操作，含重绘与回调） |
+| `UI.TAB` | 打印页签键表；`UI.TAB aic` 打开插件独立页，`UI.TAB back` 返回 general 页 |
 | `FAMS` | 打印 6 个语言家族的语种判定与已注册文案 |
 | `SHOT <绝对路径>` / `SHOT.FILE <路径>` | 走 `ScreenCapture.CaptureScreenshot` 截图（不依赖窗口位置/焦点） |
 

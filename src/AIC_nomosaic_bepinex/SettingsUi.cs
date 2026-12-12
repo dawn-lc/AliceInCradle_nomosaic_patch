@@ -34,6 +34,17 @@ namespace AicNoMosaic.BepInEx
         /// <summary>CATEG.general（第一个设置页）。</summary>
         private const int TabGeneral = 0;
 
+        /// <summary>独立页 key / 入口与返回按钮的 key。</summary>
+        private const string TabKeyOur = "aiccfg";
+        private const string KeyOpenPage = "aic_open";
+        private const string KeyBackPage = "aic_back";
+
+        /// <summary>我们自己页签上的行（不放进 AAEntry，避免混进 general 页）。</summary>
+        private static readonly List<object> OurEntries = new List<object>();
+
+        private static object _ourPage;
+        private static object _ownTabFor;
+
         private static ManualLogSource _log;
         private static Type _uiCfgType;
         private static Type _cfgEntryType;
@@ -96,6 +107,13 @@ namespace AicNoMosaic.BepInEx
                         AccessTools.Method(typeof(SettingsUi), nameof(UiCfgCtorPostfix))));
                 }
 
+                MethodInfo content = FindSingle(_uiCfgType, "createBoxDesignerContentMain");
+                if (content != null)
+                {
+                    harmony.Patch(content, postfix: new HarmonyMethod(
+                        AccessTools.Method(typeof(SettingsUi), nameof(CreateContentPostfix))));
+                }
+
                 MethodInfo createTo = _cfgEntryType.GetMethod("CreateTo", BindingFlags.Public | BindingFlags.Instance);
                 if (createTo != null)
                 {
@@ -144,47 +162,36 @@ namespace AicNoMosaic.BepInEx
                 {
                     DebugBridge.SetHandle("uicfg", __instance);
                     if (_log != null) _log.LogInfo("设置界面：已捕获 UiCFG 实例");
+                    InjectOwnPage(__instance);
                 }
             }
             catch { }
         }
 
-        /// <summary>PrepareEntries 之后追加我们的行（只加在 general 页，幂等）。</summary>
+        /// <summary>PrepareEntries 里构造我们独立页签的行（不放进 AAEntry，避免混进 general 页）。</summary>
         private static void PrepareEntriesPostfix(object A, object categ)
         {
             try
             {
                 Trace("PrepareEntries postfix 进入 categ=" + (categ == null ? "null" : categ.ToString()) +
                     " type=" + (A == null ? "null" : A.GetType().Name));
-                if (_buildFailed || A == null || categ == null) return;
+                if (_buildFailed || categ == null) return;
                 if (Convert.ToInt32(categ) != TabGeneral) return;
 
-                IList list = A as IList;
-                if (list == null) return;
-                if (HasEntry(list, KeyNoMosaic)) return;
-
+                // 每次 UiCFG 构造都从 general 页开始，借这个点重建我们的行（新实例各有一套）。
+                OurEntries.Clear();
                 Trace("构造行 1 " + KeyNoMosaic);
-                object e1 = CreateEntry(KeyNoMosaic, GetNoMosaic);
-                Trace("构造行 1 完成");
-                list.Add(e1);
-                Trace("已加入行 1，count=" + list.Count);
-
+                OurEntries.Add(CreateEntry(KeyNoMosaic, GetNoMosaic));
                 Trace("构造行 2 " + KeyReplace);
-                object e2 = CreateEntry(KeyReplace, GetReplace);
-                Trace("构造行 2 完成");
-                list.Add(e2);
-
+                OurEntries.Add(CreateEntry(KeyReplace, GetReplace));
                 Trace("构造行 3 " + KeyDump);
-                object e3 = CreateEntry(KeyDump, GetDump);
-                Trace("构造行 3 完成");
-                list.Add(e3);
-
-                _log.LogInfo("设置界面：已在 general 页注入 3 个插件配置行（总 " + list.Count + "）");
+                OurEntries.Add(CreateEntry(KeyDump, GetDump));
+                _log.LogInfo("设置界面：已构造 " + OurEntries.Count + " 个插件配置行（独立设置页用）");
             }
             catch (Exception ex)
             {
                 _buildFailed = true;
-                HookBootstrap.RecordFail("设置界面行注入异常：" + ex.Message, ex);
+                HookBootstrap.RecordFail("设置界面行构造异常：" + ex.Message, ex);
             }
         }
 
@@ -228,7 +235,284 @@ namespace AicNoMosaic.BepInEx
             }
         }
 
+        // ============================ 独立设置页 ============================
+
+        private static object _entryTab;
+
+        /// <summary>
+        /// 建一个独立设置页（与游戏“键位设置”同款子页面）：
+        ///   1) BxOut.addTab 建页（setBoxMainStencil + endTab，与 CATEG 页同款）；
+        ///   2) 我们的 CfgEntry 用 CreateTo 铺行，页尾加“返回”按钮；
+        ///   3) general 页末尾加“插件设置”按钮打开它，打开时隐藏页签栏。
+        /// 为什么不做成页签：页签栏是 UiCFG 构造时用 addRadioT&lt;aBtnNel&gt; 一次性建的，
+        /// 运行时 Remake 会按容器泛型参数造出裸 aBtn（皮肤 "row_tab" 不在 aBtn 皮肤表里）
+        /// → initializeSkin 里 NRE，已实测。
+        /// </summary>
+        private static void InjectOwnPage(object ui)
+        {
+            if (ui == null || ReferenceEquals(_ownTabFor, ui)) return;
+            if (_buildFailed || OurEntries.Count == 0) return;
+            try
+            {
+                object bxOut = GetFieldValue(ui, "BxOut");
+                if (bxOut == null) { Trace("BxOut 为空，跳过独立页"); return; }
+
+                float w = Convert.ToSingle(Invoke(bxOut, "get_use_w"));
+                float h = Convert.ToSingle(Invoke(bxOut, "get_use_h"));
+                object page = Invoke(bxOut, "addTab", "_DsmInner_AIC", w, h, w, h, true);
+                if (page == null) { Trace("addTab 返回空，跳过独立页"); return; }
+
+                Invoke(ui, "setBoxMainStencil");
+                SetAlignx(page, -1);
+                Invoke(bxOut, "endTab", true, true);
+
+                Invoke(bxOut, "assignCurrentTargetTabManual", page);
+                SetAlignx(page, 0);
+                Invoke(page, "init");
+                object fnShow = GetFieldValue(ui, "FD_fnShowDesc");
+                object fnChange = GetFieldValue(ui, "FD_fnChangeConfigValue");
+                for (int i = 0; i < OurEntries.Count; i++)
+                    Invoke(OurEntries[i], "CreateTo", ui, bxOut, page, fnShow, fnChange);
+
+                AddRowButton(ui, bxOut, KeyBackPage, "Config_" + KeyBackPage, nameof(ClickBackPage));
+                Invoke(bxOut, "assignCurrentTargetTabManual", new object[] { null });
+
+                _ourPage = page;
+                _ownTabFor = ui;
+
+                // 新加的 block 默认是激活的（会漏在页面下方），立刻让当前可见页重新成为唯一激活页。
+                object curTab = GetFieldValue(ui, "CurShowingTab");
+                object[] hideArgs = { curTab, false, true, false };
+                MethodInfo hide = FindMethod(_uiCfgType, "fineTabVisibility", hideArgs);
+                if (hide != null && curTab != null) hide.Invoke(ui, hideArgs);
+
+                _log.LogInfo("设置界面：独立设置页已创建（" + OurEntries.Count + " 行 + 返回按钮）");
+            }
+            catch (Exception ex)
+            {
+                if (_log != null) _log.LogWarning("设置界面：独立设置页创建失败：" + ex);
+                HookBootstrap.RecordFail("设置界面：独立设置页创建失败：" + ex.Message, ex);
+            }
+        }
+
+        /// <summary>createBoxDesignerContentMain 后置：general 页尾部追加“插件设置”入口按钮。</summary>
+        private static void CreateContentPostfix(object __instance, object CurTab, object categ)
+        {
+            try
+            {
+                if (__instance == null || CurTab == null || categ == null) return;
+                if (Convert.ToInt32(categ) != TabGeneral) return;
+
+                InjectOwnPage(__instance);
+                if (_ourPage == null) return;
+                if (ReferenceEquals(_entryTab, CurTab)) return;
+
+                object bxOut = GetFieldValue(__instance, "BxOut");
+                Invoke(bxOut, "assignCurrentTargetTabManual", CurTab);
+                AddRowButton(__instance, bxOut, KeyOpenPage, "Config_" + KeyOpenPage, nameof(ClickOpenPage));
+                Invoke(bxOut, "assignCurrentTargetTabManual", new object[] { null });
+                _entryTab = CurTab;
+                _log.LogInfo("设置界面：general 页已添加“插件设置”入口（打开独立页）");
+            }
+            catch (Exception ex)
+            {
+                if (_log != null) _log.LogWarning("设置界面：入口按钮创建失败：" + ex);
+                HookBootstrap.RecordFail("设置界面：入口按钮创建失败：" + ex.Message, ex);
+            }
+        }
+
+        /// <summary>往当前 target tab 追加一个按钮行（DsnDataButton，样式与“键位设置”一致）。</summary>
+        private static void AddRowButton(object ui, object bxOut, string name, string txKey, string clickMethod)
+        {
+            Type dsType = FindTypeByName("XX.DsnDataButton");
+            Type delType = FindTypeByName("XX.FnBtnBindings");
+            if (dsType == null || delType == null) throw new MissingMemberException("DsnDataButton/FnBtnBindings 未找到");
+
+            EnsureLabel(name);   // aic_open / aic_back -> 注册 Config_aic_open / Config_aic_back
+            object ds = Activator.CreateInstance(dsType);
+            SetMember(ds, "name", name);
+            SetMember(ds, "title", name);
+            SetMember(ds, "skin_title", TxText(txKey, name));
+            SetMember(ds, "w", 246f);
+            SetMember(ds, "h", 32f);
+            SetMember(ds, "click_snd", "enter_small");
+
+            MethodInfo click = typeof(SettingsUi).GetMethod(clickMethod,
+                BindingFlags.NonPublic | BindingFlags.Static);
+            if (click == null) throw new MissingMethodException(typeof(SettingsUi).Name, clickMethod);
+            SetMember(ds, "fnClick", Delegate.CreateDelegate(delType, click));
+
+            object fnShow = GetFieldValue(ui, "FD_fnShowDesc");
+            if (fnShow != null) SetMember(ds, "fnHover", fnShow);
+
+            Invoke(bxOut, "addButton", ds);
+            Trace("按钮行已加入 " + name);
+        }
+
+        /// <summary>general 页“插件设置”按钮：切到独立页（隐藏页签栏）。</summary>
+        private static bool ClickOpenPage(object btn)
+        {
+            try
+            {
+                object ui = _ownTabFor;
+                if (ui == null || _ourPage == null) return false;
+                object bxOut = GetFieldValue(ui, "BxOut");
+                Invoke(bxOut, "endTab", true, true);
+                Invoke(bxOut, "rowRemakeCheck", false);
+                Invoke(ui, "saveCurrentSelectingOnTab");
+                for (int i = 0; i < OurEntries.Count; i++) Invoke(OurEntries[i], "fineValue");
+                SetFieldValue(ui, "CurShowingTab", _ourPage);
+
+                object[] args4 = { _ourPage, true, true, true };
+                MethodInfo show = FindMethod(_uiCfgType, "fineTabVisibility", args4);
+                if (show != null) show.Invoke(ui, args4);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                HookBootstrap.RecordFail("打开插件设置页失败：" + ex.Message, ex);
+                return false;
+            }
+        }
+
+        /// <summary>独立页“返回”按钮：回到 general 页。</summary>
+        private static bool ClickBackPage(object btn)
+        {
+            try
+            {
+                object ui = _ownTabFor;
+                if (ui == null) return false;
+                object[] args = { "general", true, true };
+                MethodInfo show = FindMethod(_uiCfgType, "fineTabVisibility", args);
+                if (show != null) show.Invoke(ui, args);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                HookBootstrap.RecordFail("从插件设置页返回失败：" + ex.Message, ex);
+                return false;
+            }
+        }
+
+        internal static void DebugOpenPage(object ui)
+        {
+            if (ui != null && _ownTabFor == null) InjectOwnPage(ui);
+            ClickOpenPage(null);
+        }
+
+        internal static void DebugBackPage()
+        {
+            ClickBackPage(null);
+        }
+
+        /// <summary>取当前语言下该 TX key 的文案（缺失时用 fallback）。</summary>
+        private static string TxText(string txKey, string fallback)
+        {
+            try
+            {
+                if (_txType == null) return fallback;
+                MethodInfo get = _txType.GetMethod("Get", new[] { typeof(string), typeof(string) });
+                if (get == null) return fallback;
+                object v = get.Invoke(null, new object[] { txKey, fallback });
+                string s = v as string;
+                return string.IsNullOrEmpty(s) ? fallback : s;
+            }
+            catch { return fallback; }
+        }
+
+        private static Type FindTypeByName(string fullName)
+        {
+            Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < asms.Length; i++)
+            {
+                Type t = asms[i].GetType(fullName);
+                if (t != null) return t;
+            }
+            return null;
+        }
+
+        private static void SetMember(object target, string name, object value)
+        {
+            if (target == null) return;
+            FieldInfo f = FindField(target.GetType(), name);
+            if (f == null) return;
+            f.SetValue(f.IsStatic ? null : target, value);
+        }
+
+        // ============================ 反射工具 ============================
+
+        private static object Invoke(object target, string name, params object[] args)
+        {
+            if (target == null) return null;
+            if (args == null) args = new object[0];
+            MethodInfo m = FindMethod(target.GetType(), name, args);
+            if (m == null) throw new MissingMethodException(target.GetType().Name, name);
+            return m.Invoke(m.IsStatic ? null : target, args);
+        }
+
+        private static MethodInfo FindMethod(Type type, string name, object[] args)
+        {
+            for (Type t = type; t != null; t = t.BaseType)
+            {
+                MethodInfo[] ms = t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
+                    BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                for (int i = 0; i < ms.Length; i++)
+                {
+                    MethodInfo m = ms[i];
+                    if (m.Name != name || m.IsGenericMethodDefinition) continue;
+                    ParameterInfo[] ps = m.GetParameters();
+                    if (ps.Length != args.Length) continue;
+                    bool ok = true;
+                    for (int j = 0; j < ps.Length; j++)
+                    {
+                        if (args[j] == null)
+                        {
+                            if (ps[j].ParameterType.IsValueType) { ok = false; break; }
+                            continue;
+                        }
+                        if (!ps[j].ParameterType.IsInstanceOfType(args[j])) { ok = false; break; }
+                    }
+                    if (ok) return m;
+                }
+            }
+            return null;
+        }
+
+        private static FieldInfo FindField(Type type, string name)
+        {
+            for (Type t = type; t != null; t = t.BaseType)
+            {
+                FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic |
+                    BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                if (f != null) return f;
+            }
+            return null;
+        }
+
+        private static object GetFieldValue(object target, string name)
+        {
+            if (target == null) return null;
+            FieldInfo f = FindField(target.GetType(), name);
+            return f == null ? null : f.GetValue(f.IsStatic ? null : target);
+        }
+
+        private static void SetFieldValue(object target, string name, object value)
+        {
+            if (target == null) return;
+            FieldInfo f = FindField(target.GetType(), name);
+            if (f != null) f.SetValue(f.IsStatic ? null : target, value);
+        }
+
+        private static void SetAlignx(object designer, int value)
+        {
+            if (designer == null) return;
+            FieldInfo f = FindField(designer.GetType(), "alignx");
+            if (f == null) return;
+            f.SetValue(designer, Enum.ToObject(f.FieldType, value));
+        }
+
         // ============================ 构建 & 语言表 ============================
+
 
         private static object CreateEntry(string key, Func<bool> getter)
         {
@@ -393,17 +677,29 @@ namespace AicNoMosaic.BepInEx
         {
             bool noMosaic = key == KeyNoMosaic;
             bool replace = key == KeyReplace;
+            bool open = key == KeyOpenPage;
+            bool back = key == KeyBackPage;
             switch (tag)
             {
                 case "zh-cn":
+                    if (open) return "插件设置";
+                    if (back) return "返回";
                     return noMosaic ? "去除马赛克" : replace ? "替换贴图" : "导出贴图";
                 case "zh-tw":
+                    if (open) return "外掛設定";
+                    if (back) return "返回";
                     return noMosaic ? "移除馬賽克" : replace ? "替換貼圖" : "匯出貼圖";
                 case "ja":
+                    if (open) return "プラグイン設定";
+                    if (back) return "戻る";
                     return noMosaic ? "モザイク除去" : replace ? "テクスチャ置換" : "テクスチャ書き出し";
                 case "ko":
+                    if (open) return "플러그인 설정";
+                    if (back) return "뒤로";
                     return noMosaic ? "모자이크 제거" : replace ? "텍스처 교체" : "텍스처 덤프";
                 default:
+                    if (open) return "Plugin Settings";
+                    if (back) return "Back";
                     return noMosaic ? "Remove Mosaic" : replace ? "Replace Textures" : "Dump Textures";
             }
         }

@@ -252,6 +252,37 @@ namespace AicNoMosaic.BepInEx
                 case "UI.CFG":
                     UiOpenCfg(o);
                     break;
+                case "UI.TAB":
+                {
+                    object ui = GetHandle("uicfg");
+                    if (ui == null) { o.AppendLine("#ERR 还没有 UiCFG 实例（设置页没打开过？）"); break; }
+                    if (string.IsNullOrEmpty(rest))
+                    {
+                        FieldInfo fk = null;
+                        for (Type t = ui.GetType(); t != null && fk == null; t = t.BaseType)
+                            fk = t.GetField("Atab_keys", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+                        string[] ks = fk == null ? null : fk.GetValue(ui) as string[];
+                        o.AppendLine("Atab_keys=" + (ks == null ? "null" : string.Join(",", ks)));
+                        o.AppendLine("用法: UI.TAB aic 打开插件设置页 / UI.TAB back 返回");
+                        break;
+                    }
+                    string tabKey = rest.Trim();
+                    if (tabKey == "aic" || tabKey == "aiccfg")
+                    {
+                        SettingsUi.DebugOpenPage(ui);
+                        o.AppendLine("ok 打开插件设置页");
+                    }
+                    else if (tabKey == "back")
+                    {
+                        SettingsUi.DebugBackPage();
+                        o.AppendLine("ok 返回 general 页");
+                    }
+                    else
+                    {
+                        o.AppendLine("#ERR 未知页签 " + tabKey + "（只支持 aic / back）");
+                    }
+                    break;
+                }
                 case "UI.SET":
                 {
                     int gap = rest.IndexOf(' ');

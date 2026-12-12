@@ -9,7 +9,7 @@
     <TargetFramework>net48</TargetFramework>
     <AssemblyName>AIC_nomosaic_bepinex</AssemblyName>
     <RootNamespace>AicNoMosaic.BepInEx</RootNamespace>
-    <Version>2.9.0</Version>
+    <Version>2.10.0</Version>
     <Description>Alice In Cradle 去马赛克 BepInEx 运行时插件（HarmonyX，游戏更新免重装；容错目标定位 + 补丁清单日志）+ 内置资源替换（引擎加载层/异步资产/纹理包装层三层 Harmony 钩子）+ 游戏原生设置界面注入（去码/资源替换/Dump 开关）+ 调试文件桥（默认关闭，BepInEx/AIC_debug_cmd.txt 命令 + AIC_debug_out.txt 结果，可读取/调用游戏内部状态、桥内截图）</Description>
     <LangVersion>7.3</LangVersion>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

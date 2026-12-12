@@ -68,10 +68,10 @@ dotnet build src/AIC_nomosaic_tool -c Release
   + 游戏包装层 `XX.MImage..ctor(Texture)`（0.30 里 `get_Tx` 有 92 处调用，是纹理总入口）；
 - **容错定位**：`TargetResolver` 三级回退找类型/方法，每个钩子独立失败并打印目标签名，
   启动时输出"已挂载 / 未挂载 / Harmony 生效方法 ×N"清单，用户日志即可定位缺失层；
-- **游戏内设置界面（v2.9+）**：往 `nel.UiCFG.PrepareEntries` 的 general 页追加三行
-  `CfgEntry`（去码 / 资源替换 / Dump），标题走语言表注册、值变更在
-  `UiCFG.changeConfigValue` 前缀里拦截 → 见 [SettingsUi.cs](AIC_nomosaic_bepinex/SettingsUi.cs)
-  与 [docs/HARMONY.md](../docs/HARMONY.md) 第 7 节；
+- **游戏内独立设置页（v2.10+）**：`nel.UiCFG` 构造后自建一个子页（与游戏「键位设置」同款）
+  铺三行 `CfgEntry`（去码 / 资源替换 / Dump），并在 general 页尾部加「插件设置」入口按钮；
+  标题走语言表注册、值变更在 `UiCFG.changeConfigValue` 前缀里拦截 → 见
+  [SettingsUi.cs](AIC_nomosaic_bepinex/SettingsUi.cs) 与 [docs/HARMONY.md](../docs/HARMONY.md) 第 7 节；
 - **调试文件桥（v2.9+，默认关闭）**：`Debug.EnableFileBridge=true` 后，主线程每 10 帧读
   `BepInEx/AIC_debug_cmd.txt` 执行命令、写回 `AIC_debug_out.txt`（另有桥内截图 `SHOT`），
   用于不开键鼠/不看画面也能读插件补丁状态、进设置页、查 Unity 对象 → 见
@@ -86,7 +86,7 @@ dotnet build src/AIC_nomosaic_bepinex -c Release
 # 产物: src/AIC_nomosaic_bepinex/bin/Release/net48/AIC_nomosaic_bepinex.dll
 ```
 
-安装（当前插件版本 **2.9.0**）：
+安装（当前插件版本 **2.10.0**）：
 1. 安装 [BepInEx 5.4.22 x64](https://github.com/BepInEx/BepInEx/releases)（Unity Mono 版）到游戏目录，先启动一次游戏完成初始化；
 2. 把 `AIC_nomosaic_bepinex.dll` 放进 `BepInEx/plugins/`；
 3. 开关：`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（或 F1 配置管理器热切换）。
@@ -108,9 +108,10 @@ pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替�
 
 替换与去码为两个独立配置节（`ResourceReplace` / `General`），互不牵连。
 
-### 游戏内设置界面（v2.9+）
+### 游戏内独立设置页（v2.10+）
 
-装好插件后，进游戏「设置 → 基础设置/游戏难度」页，最下面三行即插件的开关：
+装好插件后，进游戏「设置 → 基础设置/游戏难度」页，底部会多出一个 `插件设置` 按钮；
+点进去是插件自己的设置页（与游戏自带「键位设置」同款子页，进入时页签栏隐藏）：
 
 | 行标题 | 对应配置 | 作用 |
 |---|---|---|
@@ -118,12 +119,13 @@ pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替�
 | `替换贴图`（英：`Replace Textures`） | `[ResourceReplace] Enabled` | 内置资源替换 |
 | `导出贴图`（英：`Dump Textures`） | `[ResourceReplace] DumpLoadedTextures` | 导出原生纹理（排查用） |
 
-改动即时生效并写回 `BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（与配置管理器同一份文件）。
-实现方式（反编译依据、两个必须避开的坑：标题语言表 / 插件对象被场景销毁）见
-[docs/HARMONY.md](../docs/HARMONY.md) 第 7 节；实机截图：
+页尾是 `返回` 按钮（回到 general 页）。改动即时生效并写回
+`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（与配置管理器同一份文件）。
+实现方式（反编译依据、三个必须避开的坑：标题语言表 / 插件对象被场景销毁 /
+页签栏不能在运行时 Remake）见 [docs/HARMONY.md](../docs/HARMONY.md) 第 7 节；实机截图：
 [docs/assets/settings-ui.png](../docs/assets/settings-ui.png)。
 
-### 调试文件桥（v2.9+，默认关闭）
+### 调试文件桥（v2.10+，默认关闭）
 
 `BepInEx/config/me.dawnlc.aic.nomosaic.cfg` 里设置 `[Debug] EnableFileBridge = true` 后，
 插件在主线程每 10 帧检查一次 `BepInEx/AIC_debug_cmd.txt`：逐行执行命令，把结果写到
@@ -134,7 +136,9 @@ PING / FRAME / STATE / HANDLES             # 版本、帧号、补丁与句柄�
 TYPES <子串> / MEMBERS <类型> / FIND <类型>  # 反射查类型/成员/场景对象（FIND 绑定 @objN）
 GET <表达式> / SET <表达式> = <表达式>        # 迷你表达式求值（@句柄、.字段、.方法(...)、[i]）
 UI.CFG                                     # 自动打开游戏设置界面（不需要键鼠）
+UI.TAB aic / UI.TAB back                   # 打开插件独立页 / 返回 general 页
 UI.ENTRIES <categ> / UI.CLICK <key>        # 看某页的行 / 按 key 改值
+UI.SET <key> <值>                          # 走控件自身回调改值（含重绘）
 SHOT <绝对路径>                             # 走 ScreenCapture 截图（不受窗口位置影响）
 ```
 

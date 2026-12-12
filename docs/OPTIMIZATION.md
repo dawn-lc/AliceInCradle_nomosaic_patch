@@ -64,6 +64,8 @@
 | 27 | 插件运行期修改是否"手搓"、目标缺失是否可见 | ✅ 2026-12-13：插件 v2.6 全部改为 Harmony 分层钩子（容错定位 + 每个钩子独立失败 + 启动补丁清单日志），反编译实证钩子位置与降级路径，运行时验证命中；详见 `docs/HARMONY.md` |
 | 28 | 插件功能只能在配置文件/ConfigurationManager 里开关，玩家进游戏后没有原生入口 | ✅ 2026-12-13 已实施：v2.9 往游戏原生「设置 → 基础设置」页注入三行（去码 / 资源替换 / Dump），标题走语言表注册、值变更在 `UiCFG.changeConfigValue` 前缀拦截并落盘；反编译依据与两个坑见 `docs/HARMONY.md` 第 7 节，实机截图 `docs/assets/settings-ui.png` |
 | 29 | 排查/自动化缺少不依赖键鼠与截图的调试入口 | ✅ 2026-12-13 已实施：v2.9 调试文件桥（默认关闭），主线程轮询 `BepInEx/AIC_debug_cmd.txt` 执行反射/调用/截图命令；不用端口不用线程，见 `docs/HARMONY.md` 第 8 节 |
+| 30 | 插件设置混排在 general 页行尾，和原生设置挤在一起；想做成独立页签 | ✅ 2026-12-13 已实施：v2.10 改为独立「插件设置」子页（general 页底部按钮进入，与游戏「键位设置」同款，进入时隐藏页签栏），行仍由 `CfgEntry.CreateTo` 绘制 |
+| 31 | 想在运行时往页签栏插第 8 个页签 | ❌ 不做：页签栏由 `ColumnRowNel.NCreateT<aBtnNel>` 一次性建，`Remake` 走容器泛型 `T=aBtn` 造裸 `aBtn`、皮肤 `row_tab` 查不到 → `initializeSkin` NRE（实测堆栈见 `docs/HARMONY.md` 7.2 坑 3） |
 
 **兼容性实测范围更新**：静态补丁已在 0.23a / 0.24a / 0.27b / 0.28b / 0.29b2（`legacy/patches/` 真实 DLL）与 0.30（真实游戏目录临时副本）上通过；
 0.30 完成 GUI 安装→卸载 round-trip（DLL 逐字节一致、`_sha.txt` 逐字节还原、无残留）。0.30 真实目录仅做只读核对。
