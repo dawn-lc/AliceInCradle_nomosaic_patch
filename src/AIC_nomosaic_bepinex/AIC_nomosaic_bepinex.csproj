@@ -3,7 +3,7 @@
   <!--
     重要：插件的目标框架不能高于 net48/netstandard2.1 ——
     它要被游戏内的 Unity Mono 运行时加载，.NET 8/10 程序集 Mono 无法载入。
-    游戏为 Unity 2022.3（Mono，ApiLevel netstandard2.1）+ BepInEx 5.4.22。
+    游戏为 Unity 2022.3（Mono，ApiLevel netstandard2.1）+ BepInEx 5.4.22/5.4.23（工具自动安装 5.4.23.6，实测通过）。
   -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>

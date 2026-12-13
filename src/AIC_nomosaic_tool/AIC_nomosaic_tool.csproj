@@ -9,7 +9,7 @@
     <TargetFramework>net48</TargetFramework>
     <RootNamespace>AicNoMosaic</RootNamespace>
     <AssemblyName>AIC_nomosaic_tool</AssemblyName>
-    <Version>2.6.0</Version>
+    <Version>2.7.0</Version>
     <Product>Alice In Cradle 去马赛克补丁工具</Product>
     <Description>Alice In Cradle 去马赛克补丁工具（C# WinForms 单文件重写版）</Description>
     <LangVersion>7.3</LangVersion>
@@ -36,6 +36,10 @@
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
+    <!-- BepInEx 自动安装：ZipFile 解压 + HttpClient 下载（net48 自带，无需 NuGet） -->
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Net.Http" />
     <!-- 编译时引用 + 运行时内存加载 + 随程序发布，三合一 -->
     <Reference Include="dnlib">
       <HintPath>third_party\dnlib.dll</HintPath>

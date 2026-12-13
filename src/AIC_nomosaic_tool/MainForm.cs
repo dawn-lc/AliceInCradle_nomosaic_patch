@@ -13,7 +13,7 @@ namespace AicNoMosaic
     /// </summary>
     internal sealed class MainForm : Form
     {
-        private const string AppVersion = "v2.6.0";
+        private const string AppVersion = "v2.7.0";
         private const string ReleasesUrl = "https://github.com/dawn-lc/AliceInCradle_nomosaic_patch/releases";
         private const string ReadmeUrl = "https://github.com/dawn-lc/AliceInCradle_nomosaic_patch/blob/main/README.md";
 
@@ -23,6 +23,7 @@ namespace AicNoMosaic
         private Label _stateLabel;
         private Label _statusLabel;
         private Button _chooseButton;
+        private Button _bepInExButton;
         private Button _installButton;
         private Button _uninstallButton;
         private string _gameRoot = "";
@@ -55,6 +56,10 @@ namespace AicNoMosaic
 
             var menu = new MenuStrip();
             var toolsMenu = new ToolStripMenuItem("工具(&T)");
+            toolsMenu.DropDownItems.Add(new ToolStripMenuItem("安装 BepInEx 框架（自动下载）(&B)…", null, (s, e) => InstallBepInExAsync()));
+            toolsMenu.DropDownItems.Add(new ToolStripMenuItem("从本地 zip 安装 BepInEx…", null, (s, e) => InstallBepInExFromZipAsync()));
+            toolsMenu.DropDownItems.Add(new ToolStripMenuItem("打开 BepInEx 下载页(&P)", null, (s, e) => OpenUrl(BepInExInstaller.ReleasesUrl)));
+            toolsMenu.DropDownItems.Add(new ToolStripSeparator());
             toolsMenu.DropDownItems.Add(new ToolStripMenuItem("游戏调试设置(&D)", null, (s, e) => ShowDebugSettings()));
             toolsMenu.DropDownItems.Add(new ToolStripMenuItem("完整性清单体检(&S)…", null, (s, e) => ShowShaManifestDiagnostics()));
             var helpMenu = new ToolStripMenuItem("帮助(&H)");
@@ -141,10 +146,22 @@ namespace AicNoMosaic
             infoGrid.Controls.Add(_stateLabel, 1, 2);
             AddRow(infoGrid);
 
-            // ── ③ 操作按钮：两列固定等宽 + 按钮 Dock.Fill（文字完整、两按钮严格同宽）──
+            // ── ② 第二步：安装 BepInEx 框架（自动下载，缺框架时才需要）──
+            _bepInExButton = new Button
+            {
+                Text = "② 安装 BepInEx 框架（自动下载）",
+                AutoSize = true,
+                Anchor = AnchorStyles.None,
+                Margin = new Padding(0, 10, 0, 2),
+                Enabled = false,
+            };
+            _bepInExButton.Click += (s, e) => InstallBepInExAsync();
+            AddRow(_bepInExButton);
+
+            // ── ③④ 操作按钮：两列固定等宽 + 按钮 Dock.Fill（文字完整、两按钮严格同宽）──
             _installButton = new Button
             {
-                Text = "② 安装去码补丁",
+                Text = "③ 安装去码补丁",
                 Dock = DockStyle.Fill,
                 Height = 42,
                 Margin = new Padding(0, 8, 8, 0),
@@ -152,7 +169,7 @@ namespace AicNoMosaic
             };
             _uninstallButton = new Button
             {
-                Text = "③ 卸载去码补丁",
+                Text = "④ 卸载去码补丁",
                 Dock = DockStyle.Fill,
                 Height = 42,
                 Margin = new Padding(8, 8, 0, 0),
@@ -187,6 +204,7 @@ namespace AicNoMosaic
             var tip = new Label
             {
                 Text = "安装/卸载均需约 5~10 秒，请勿重复操作\n" +
+                    "② 会自动从 GitHub 下载 BepInEx " + BepInExInstaller.PinVersion + " x64（约 0.6 MB），校验 SHA256 后解压到游戏目录\n" +
                     "检测到 BepInEx 时自动改用插件方式（免改游戏文件，删除插件即还原）\n" +
                     "无 BepInEx 时安装自动备份原始 DLL（Assembly-CSharp.dll.bak）",
                 Font = smallFont,
@@ -265,6 +283,7 @@ namespace AicNoMosaic
                 : GameVersion.FromFolder(dir);
             _installButton.Enabled = true;
             _uninstallButton.Enabled = true;
+            _bepInExButton.Enabled = true;
             _statusLabel.Text = "";
 
             if (GameFiles.IsFileInUse(GameFiles.AssemblyPath(_gameRoot)))
@@ -323,6 +342,151 @@ namespace AicNoMosaic
         }
 
         // ----------------------------- 安装/卸载 -----------------------------
+
+        // ----------------------------- BepInEx 框架安装 -----------------------------
+
+        /// <summary>
+        /// ② 自动安装 BepInEx：下载（带进度）→ 校验 SHA256 → 解压落位 → 提示启动一次游戏生成配置。
+        /// 网络失败时给两条退路：本地缓存自动复用、手动选择已下载 zip。
+        /// </summary>
+        private async void InstallBepInExAsync()
+        {
+            if (!GameFiles.IsGameRoot(_gameRoot))
+            {
+                MessageBox.Show(this, "请先选择游戏目录。", "错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (BepInExDeployer.IsFrameworkPresent(_gameRoot))
+            {
+                if (MessageBox.Show(this,
+                        "检测到已安装 BepInEx。\n是否重新下载并覆盖安装（修复核心文件用，不会改动 BepInEx\\config）？",
+                        "BepInEx 已存在", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+            }
+            string warn =
+                "将从 GitHub 下载 BepInEx " + BepInExInstaller.PinVersion + "（Windows x64，约 0.6 MB），\n" +
+                "校验 SHA256 后解压到：\n" + _gameRoot + "\n\n" +
+                "只会写入 winhttp.dll、doorstop_config.ini 与 BepInEx\\ 目录，不改动游戏本体文件。\n继续？";
+            if (MessageBox.Show(this, warn, "安装 BepInEx", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+
+            await RunBepInExInstallAsync(
+                () => BepInExInstaller.InstallFromWeb(_gameRoot, CurrentProgress(), System.Threading.CancellationToken.None),
+                allowLocalFallback: true);
+        }
+
+        /// <summary>从本地 zip 安装（离线 / 下载失败时的退路）。</summary>
+        private async void InstallBepInExFromZipAsync()
+        {
+            if (!GameFiles.IsGameRoot(_gameRoot))
+            {
+                MessageBox.Show(this, "请先选择游戏目录。", "错误", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            using (var dialog = new OpenFileDialog
+            {
+                Title = "选择 BepInEx 发布包（BepInEx_win_x64_*.zip）",
+                Filter = "BepInEx 压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+                CheckFileExists = true,
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                string zip = dialog.FileName;
+                await RunBepInExInstallAsync(
+                    () => BepInExInstaller.InstallFromLocalZip(_gameRoot, zip, CurrentProgress(), System.Threading.CancellationToken.None),
+                    allowLocalFallback: false);
+            }
+        }
+
+        private IProgress<string> CurrentProgress()
+        {
+            return new Progress<string>(msg => _statusLabel.Text = msg);
+        }
+
+        /// <summary>统一安装执行/提示流程（UI 副作用全部在 await 之后的主线程）。</summary>
+        private async Task RunBepInExInstallAsync(Func<BepInExInstaller.InstallResult> work, bool allowLocalFallback)
+        {
+            SetButtonsEnabled(false);
+            Cursor = Cursors.WaitCursor;
+            _statusLabel.Text = "正在安装 BepInEx…";
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                BepInExInstaller.InstallResult result = await Task.Run(work);
+                stopwatch.Stop();
+                _statusLabel.Text = "BepInEx " + result.Version + " 安装完成（来源：" + result.Source + "，" +
+                    result.FileCount + " 个文件，" + stopwatch.Elapsed.TotalSeconds.ToString("0.0") + " 秒）";
+                DialogResult answer = MessageBox.Show(this,
+                    "BepInEx " + result.Version + " 已安装到游戏目录（来源：" + result.Source + "）。\n\n" +
+                    "BepInEx 首次启动会自动生成 BepInEx\\config 与 plugins 目录。\n" +
+                    "是否现在启动一次游戏完成初始化？（启动后请关闭游戏，再回来点 ③ 释放去码插件）",
+                    "安装完成", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (answer == DialogResult.Yes)
+                {
+                    LaunchGameOnce();
+                }
+                else if (MessageBox.Show(this,
+                             "是否现在就把去码插件释放到 BepInEx\\plugins\\？",
+                             "下一步", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    InstallPatch();
+                }
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                if (MessageBox.Show(this,
+                        "写入游戏目录被拒绝（通常游戏在 Program Files 等受保护目录）。\n是否以管理员身份重新运行本工具？",
+                        "需要管理员权限", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    if (Elevation.RestartAsAdmin()) Close();
+                }
+                _statusLabel.Text = "BepInEx 安装失败（无写入权限）";
+                MessageBox.Show(this, ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                _statusLabel.Text = "BepInEx 安装失败";
+                bool offerLocal = allowLocalFallback &&
+                    MessageBox.Show(this,
+                        "自动下载/安装失败：\n" + ex.Message + "\n\n是否改用本地 zip 安装（先手动下载好 BepInEx 发布包）？",
+                        "下载失败", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+                if (offerLocal) InstallBepInExFromZipAsync();
+                else if (!allowLocalFallback) MessageBox.Show(this, ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+                SetButtonsEnabled(true);
+                RefreshState();
+            }
+        }
+
+        /// <summary>启动一次游戏（让 BepInEx 生成 config/plugins 目录）。</summary>
+        private void LaunchGameOnce()
+        {
+            try
+            {
+                string exe = Path.Combine(_gameRoot, "AliceInCradle.exe");
+                if (!File.Exists(exe))
+                {
+                    MessageBox.Show(this, "未找到游戏主程序 AliceInCradle.exe，请手动启动一次游戏。",
+                        "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = exe,
+                    WorkingDirectory = _gameRoot,
+                    UseShellExecute = true,
+                });
+                _statusLabel.Text = "已启动游戏：首次运行会生成 BepInEx\\config，生成后请关闭游戏";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "启动游戏失败：" + ex.Message + "\n请手动启动一次游戏完成初始化。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
 
         /// <summary>补丁执行结果（工作函数纯返回值，UI 层据此弹窗/更新状态栏）。</summary>
         private enum PatchOutcome
@@ -648,6 +812,7 @@ namespace AicNoMosaic
         {
             _installButton.Enabled = enabled;
             _uninstallButton.Enabled = enabled;
+            _bepInExButton.Enabled = enabled;   // 安装/卸载期间禁止并发触发下载
             _chooseButton.Enabled = enabled;   // 避免执行中切换游戏目录
         }
 
@@ -659,14 +824,20 @@ namespace AicNoMosaic
         /// </summary>
         private void ApplyButtonStates(MosaicPatcher.InspectState state, bool hasBepInEx)
         {
+            // ② 的文案随框架存在性切换：缺框架=自动下载安装，已存在=修复/重装
+            _bepInExButton.Text = hasBepInEx
+                ? "② BepInEx 已安装（点击重装/修复）"
+                : "② 安装 BepInEx 框架（自动下载）";
+            _bepInExButton.Enabled = true;
+
             if (hasBepInEx)
             {
-                _installButton.Text = "② 释放去码插件";
+                _installButton.Text = "③ 释放去码插件";
                 _installButton.Enabled = true;
                 _uninstallButton.Enabled = true;
                 return;
             }
-            _installButton.Text = "② 安装去码补丁";
+            _installButton.Text = "③ 安装去码补丁";
             switch (state)
             {
                 case MosaicPatcher.InspectState.MosaicOff:    // 已补丁
@@ -692,7 +863,9 @@ namespace AicNoMosaic
             if (!GameFiles.IsGameRoot(_gameRoot))
             {
                 _stateLabel.Text = "未找到游戏";
-                _installButton.Text = "② 安装去码补丁";
+                _installButton.Text = "③ 安装去码补丁";
+                _bepInExButton.Text = "② 安装 BepInEx 框架（自动下载）";
+                _bepInExButton.Enabled = false;
                 return;
             }
             _stateLabel.Text = "检测中…";
@@ -728,7 +901,7 @@ namespace AicNoMosaic
             else switch (state)
             {
                 case MosaicPatcher.InspectState.MosaicOff: text = "已安装补丁（去码生效）"; break;
-                case MosaicPatcher.InspectState.MosaicOn: text = "未安装（原始状态）"; break;
+                case MosaicPatcher.InspectState.MosaicOn: text = "未安装（原始状态；可点 ② 自动安装 BepInEx）"; break;
                 case MosaicPatcher.InspectState.NotFound: text = "未知（未找到补丁位置）"; break;
                 default: text = "未知（读取失败）"; break;
             }
@@ -779,6 +952,7 @@ namespace AicNoMosaic
                 "补丁方式：dnlib 4.5.0 进程内修改 MosaicShower.FnDrawMosaic 返回值\n" +
                 "清单维护：打完静态补丁后同步 _sha.txt 已有条目（不新增条目）+ 只读体检\n" +
                 "检测到 BepInEx 时改用运行时插件（免改游戏文件）\n" +
+                "BepInEx 自动安装：固定 " + BepInExInstaller.PinVersion + " x64，SHA256 校验后解压（支持本地 zip 离线安装）\n" +
                 "兼容游戏版本：静态补丁已实测 0.23/0.24/0.27/0.28/0.29/0.30；其他版本自动定位、未逐一验证\n" +
                 "不含虚拟机检测绕过（上游 v1.3.0 的该功能未移植）",
                 "版本信息", MessageBoxButtons.OK, MessageBoxIcon.Information);

@@ -24,6 +24,7 @@ GameVersion.cs             globalgamemanagers 版本解析（逐行移植上游 
 DebugConfig.cs             _debug.txt 编辑（逐行移植上游 debug_config.h）
 GameFiles.cs               路径/占用检测/设置持久化/UAC 提权重启
 ShaManifest.cs             完整性清单 _sha.txt：定位/只改不增同步/只读体检/.orig 还原
+BepInExInstaller.cs        BepInEx 框架自动下载/校验/解压/落位（v2.7+，含本地 zip 回退）
 MainForm.cs                主窗口（拖拽支持、记住路径、补丁状态显示、清单体检入口）
 ShaManifestForm.cs         完整性清单体检窗口（只读）
 DebugSettingsForm.cs       游戏调试设置窗口
@@ -49,6 +50,25 @@ app.manifest / App.config  高 DPI（PerMonitorV2）清单与运行时配置
 
 高 DPI：exe 内嵌 `app.manifest`（`dpiAware=true` + `PerMonitorV2`），并在 `App.config` 里给 WinForms 加
 `DpiAwareness=PerMonitorV2`，高分屏下界面不糊、不串行。
+
+### BepInEx 自动安装（v2.7+）
+
+工具栏里「② 安装 BepInEx 框架（自动下载）」把"先去 GitHub 找 BepInEx"这一步也省掉了：
+
+- **固定版本**：`BepInExInstaller.PinVersion = 5.4.23.6`（Windows x64 发布包，实测通过；编译锚仍是 5.4.21 的 `BepInEx.Core`）；
+- **下载 → 校验 → 解压**：`HttpClient`（强制 TLS 1.2，10 分钟超时，3 次重试 + 10% 进度回调）→
+  比对固定 SHA256 `6c57a714…0755` 与字节数 → `ZipFile` 解压到临时目录 → 只把
+  `winhttp.dll` / `doorstop_config.ini` / `.doorstop_version` / `BepInEx\` 写进游戏根目录（不改游戏本体任何文件）；
+- **缓存**：安装包存 `%LOCALAPPDATA%\AIC_NoMosaic\cache\`，命中且哈希正确就跳过下载；
+- **离线回退**：下载失败弹窗可直接选已下载好的 zip（菜单「工具 → 从本地 zip 安装 BepInEx」），
+  本地包不匹配官方哈希时按包内结构校验（必须含 `BepInEx/core/BepInEx.dll`）；
+- **守卫**：先检查游戏目录合法、游戏未运行（独占打开 `Assembly-CSharp.dll`/`winhttp.dll` 测占用），
+  写盘后复核 `winhttp.dll` + `BepInEx/core/BepInEx.dll` 都在，缺一个就报"写入后校验失败"；
+- **装完顺带引导**：询问是否启动一次游戏（生成 `BepInEx/config`、`plugins`；其实目录已预建，启动只是生成格式化的原生配置），
+  再问是否立即「③ 释放去码插件」。
+
+同一个安装器也用于升级：已装 BepInEx 时按钮变成「② BepInEx 已安装（点击重装/修复）」，
+覆盖安装只替换核心文件，`BepInEx\config` 与 `plugins\` 原样保留。
 
 构建（任何装有 .NET 8/10 SDK 的机器，含 Linux）：
 ```bash
@@ -87,9 +107,10 @@ dotnet build src/AIC_nomosaic_bepinex -c Release
 ```
 
 安装（当前插件版本 **2.10.0**）：
-1. 安装 [BepInEx 5.4.22 x64](https://github.com/BepInEx/BepInEx/releases)（Unity Mono 版）到游戏目录，先启动一次游戏完成初始化；
-2. 把 `AIC_nomosaic_bepinex.dll` 放进 `BepInEx/plugins/`；
-3. 开关：`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（或 F1 配置管理器热切换）。
+1. 用工具点「② 安装 BepInEx 框架（自动下载）」——自动装好 BepInEx 5.4.23.6 x64（见上节）；
+   手动方式：下载 [BepInEx 5.4.23.6 x64](https://github.com/BepInEx/BepInEx/releases)（Unity Mono 版）解压到游戏目录，先启动一次游戏完成初始化；
+2. 把 `AIC_nomosaic_bepinex.dll` 放进 `BepInEx/plugins/`（或直接用工具「③ 释放去码插件」）；
+3. 开关：`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（或 F1 配置管理器热切换），或游戏内独立「插件设置」页。
 
 找不到 `MosaicShower.FnDrawMosaic` 时插件只写日志、不打补丁、不崩溃（`TargetMethod()`/`Prepare` 防护）。
 
@@ -148,7 +169,7 @@ SHOT <绝对路径>                             # 走 ScreenCapture 截图（不
 ### 兼容性策略（BepInEx / Unity 跨版本）
 
 - **API 面**：只用 BepInEx 5.x 全系稳定 API（`BepInPlugin` / `BaseUnityPlugin` /
-  `Config` / `Paths` / `ManualLogSource`）；编译锚 5.4.21、运行实测 5.4.22，
+  `Config` / `Paths` / `ManualLogSource`）；编译锚 5.4.21、运行实测 5.4.22 / 5.4.23.6（工具自动安装的就是后者），
   5.4.x 其余小版本二进制兼容。BepInEx 6 仍无稳定 GA，不做无验证支持宣称。
 - **补丁目标**：`AssetBundle.LoadAsset` 重载**运行期动态定位**（遍历排除泛型定义 +
   逐参比对），逐重载 try-catch 隔离——引擎升级增删重载时单重载降级告警、整体不失效；

@@ -66,6 +66,7 @@
 | 29 | 排查/自动化缺少不依赖键鼠与截图的调试入口 | ✅ 2026-12-13 已实施：v2.9 调试文件桥（默认关闭），主线程轮询 `BepInEx/AIC_debug_cmd.txt` 执行反射/调用/截图命令；不用端口不用线程，见 `docs/HARMONY.md` 第 8 节 |
 | 30 | 插件设置混排在 general 页行尾，和原生设置挤在一起；想做成独立页签 | ✅ 2026-12-13 已实施：v2.10 改为独立「插件设置」子页（general 页底部按钮进入，与游戏「键位设置」同款，进入时隐藏页签栏），行仍由 `CfgEntry.CreateTo` 绘制 |
 | 31 | 想在运行时往页签栏插第 8 个页签 | ❌ 不做：页签栏由 `ColumnRowNel.NCreateT<aBtnNel>` 一次性建，`Remake` 走容器泛型 `T=aBtn` 造裸 `aBtn`、皮肤 `row_tab` 查不到 → `initializeSkin` NRE（实测堆栈见 `docs/HARMONY.md` 7.2 坑 3） |
+| 32 | 玩家要用插件必须先自己去 GitHub 找 BepInEx 发布包、手动解压到游戏根目录，"装插件"实际是两道手工工序 | ✅ 2026-12-14 已实施：工具 v2.7 新增「② 安装 BepInEx 框架（自动下载）」——固定 5.4.23.6 x64，SHA256 校验通过后只落 `winhttp.dll`/`doorstop_config.ini`/`.doorstop_version`/`BepInEx\`，不动游戏本体；缓存复用 + 本地 zip 离线回退；已装时按钮变「重装/修复」，`config`/`plugins` 保留。实测装完 5.4.23.6 + 插件 2.10.0 进游戏、设置页注入与桥都正常 |
 
 **兼容性实测范围更新**：静态补丁已在 0.23a / 0.24a / 0.27b / 0.28b / 0.29b2（`legacy/patches/` 真实 DLL）与 0.30（真实游戏目录临时副本）上通过；
 0.30 完成 GUI 安装→卸载 round-trip（DLL 逐字节一致、`_sha.txt` 逐字节还原、无残留）。0.30 真实目录仅做只读核对。

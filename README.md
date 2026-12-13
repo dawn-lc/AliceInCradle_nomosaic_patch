@@ -12,7 +12,8 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 ## 自动全版本补丁安装工具
 补丁点由 dnlib 自动定位，旧版本与后续更新都不需要为每个版本单独出包（实测范围见下）
  - 下载工具，放到游戏主程序AliceInCradle.exe所在的目录运行（放在游戏目录可自动识别，也可以放在任意位置手动选择游戏目录）  
- - 选择安装补丁，等待5-10s即可安装成功
+ - 点「**② 安装 BepInEx 框架（自动下载）**」，工具会从 GitHub 下载 BepInEx 5.4.23.6 x64（约 0.6 MB）、校验 SHA256 后解压到游戏目录（不改游戏本体文件，装完直接进插件方式）
+ - 点「**③ 安装/释放补丁**」，等待 5-10s 即可安装成功；不需要 BepInEx 时仍可走静态补丁（自动备份原 DLL）
  - **自动维护游戏完整性清单**：静态补丁改完 `Assembly-CSharp.dll` 后会同步 `AliceInCradle_Data/StreamingAssets/_sha.txt` 中该条目的哈希（只改已有条目、绝不新增；首次修改留 `.orig` 备份，卸载时逐字节还原）
  - 菜单「**完整性清单体检**」可只读核对清单与磁盘是否一致，不写任何文件
  - 兼容性：静态补丁已实测 **0.23 / 0.24 / 0.27 / 0.28 / 0.29 / 0.30**；更老或更新的版本由 dnlib 自动定位，未逐一验证
@@ -29,6 +30,8 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
  - 使用dnlib修改FnDrawMosaic返回值实现补丁
 
 3.BepInEx 插件方式（检测到 BepInEx 时自动切换）
+ - **BepInEx 由工具自动安装（v2.7+）**：点「② 安装 BepInEx 框架」即可，固定 5.4.23.6 x64、SHA256 校验、安装包缓存到
+   %LOCALAPPDATA%\AIC_NoMosaic\cache；下载失败可用菜单「工具 → 从本地 zip 安装 BepInEx」离线安装
  - 工具释放插件到 BepInEx/plugins/AIC_nomosaic_bepinex.dll，不改任何游戏文件
  - 运行时 Harmony 拦截 nel.MosaicShower.FnDrawMosaic（Prefix 短路原方法体）——
    游戏更新免重打，删除插件文件即完全还原
@@ -91,6 +94,11 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 `BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（和配置管理器是同一份配置）。
 
 ![游戏内「插件设置」独立页](docs/assets/settings-ui.png)
+
+**Q：工具下载 BepInEx 失败 / 我这网络打不开 GitHub？**
+点「② 安装 BepInEx 框架」时如果下载失败，工具会自动提示改用本地 zip：用浏览器（或代理）下载
+`BepInEx_win_x64_5.4.23.6.zip`（[release 页](https://github.com/BepInEx/BepInEx/releases)），
+再走菜单「工具 → 从本地 zip 安装 BepInEx」。已成功下载过一次的机器会复用本地缓存，不需要重复下载。
 
 **Q：游戏更新后补丁失效？**
 静态补丁会被更新覆盖，重新安装一次即可；装了 BepInEx 的玩家用插件方式（不改游戏文件），更新后仍然生效。
