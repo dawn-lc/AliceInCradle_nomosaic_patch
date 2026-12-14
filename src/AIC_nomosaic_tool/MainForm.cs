@@ -598,7 +598,7 @@ namespace AicNoMosaic
         /// <summary>按「已装/最新」刷新 ② 按钮文案（不联网，只读本地 + 已查到的版本）。</summary>
         private void UpdateBepInExButtonText()
         {
-            if (_bepInExButton == null) return;
+            if (_bepInExButton == null || IsDisposed) return;
 
             bool present = BepInExDeployer.IsFrameworkPresent(_gameRoot);
             string installed = present ? BepInExInstaller.GetInstalledVersion(_gameRoot) : "";
@@ -660,42 +660,58 @@ namespace AicNoMosaic
             string installed = BepInExInstaller.GetInstalledVersion(_gameRoot);
             if (installed.Length == 0) { UpdateBepInExButtonText(); return; }   // 版本未知 → 不自动覆盖
 
-            _statusLabel.Text = "正在检查 BepInEx 更新（当前 " + installed + "）…";
-
-            BepInExRelease.ReleaseInfo info;
+            // async void 抛出的异常会直接终结进程：检查还没回来时用户关掉窗口，控件已释放，
+            // 后续写状态栏/按钮就会抛 ObjectDisposedException —— 这里统一兜住，静默收场。
             try
             {
-                info = await Task.Run(() => BepInExRelease.QueryLatest(true, null, _lifetimeCts.Token));
-            }
-            catch (Exception ex)
-            {
+                TrySetStatus("正在检查 BepInEx 更新（当前 " + installed + "）…");
+
+                BepInExRelease.ReleaseInfo info;
+                try
+                {
+                    info = await Task.Run(() => BepInExRelease.QueryLatest(true, null, _lifetimeCts.Token));
+                }
+                catch (Exception ex)
+                {
+                    TrySetStatus("BepInEx 更新检查失败：" + FirstLine(ex.Message) + "（可点 ② 手动重试）");
+                    UpdateBepInExButtonText();
+                    return;
+                }
                 if (IsDisposed) return;
-                _statusLabel.Text = "BepInEx 更新检查失败：" + FirstLine(ex.Message) + "（可点 ② 手动重试）";
+
+                AppSettings.LastBepInExCheckUtcTicks = DateTime.UtcNow.Ticks;
+                AppSettings.Save();
+                _latestBepInExVersion = info.Version;
                 UpdateBepInExButtonText();
-                return;
+
+                if (BepInExRelease.CompareVersions(info.Version, installed) <= 0)
+                {
+                    TrySetStatus("BepInEx " + installed + " 已是最新");
+                    return;
+                }
+
+                if (BepInExInstaller.IsGameRunning(_gameRoot))
+                {
+                    TrySetStatus("发现 BepInEx 新版本 " + info.Version + "（当前 " + installed + "），请关闭游戏后点 ② 更新");
+                    return;
+                }
+
+                await RunBepInExWorkAsync(
+                    () => BepInExInstaller.Install(_gameRoot, info, CurrentProgress(), _lifetimeCts.Token),
+                    auto: true, allowLocalFallback: false);
             }
-            if (IsDisposed) return;
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+            catch (OperationCanceledException) { }
+        }
 
-            AppSettings.LastBepInExCheckUtcTicks = DateTime.UtcNow.Ticks;
-            AppSettings.Save();
-            _latestBepInExVersion = info.Version;
-            UpdateBepInExButtonText();
-
-            if (BepInExRelease.CompareVersions(info.Version, installed) <= 0)
-            {
-                _statusLabel.Text = "BepInEx " + installed + " 已是最新";
-                return;
-            }
-
-            if (BepInExInstaller.IsGameRunning(_gameRoot))
-            {
-                _statusLabel.Text = "发现 BepInEx 新版本 " + info.Version + "（当前 " + installed + "），请关闭游戏后点 ② 更新";
-                return;
-            }
-
-            await RunBepInExWorkAsync(
-                () => BepInExInstaller.Install(_gameRoot, info, CurrentProgress(), _lifetimeCts.Token),
-                auto: true, allowLocalFallback: false);
+        /// <summary>写状态栏的安全版本：窗体已销毁/正在销毁/句柄未建时静默跳过。</summary>
+        private void TrySetStatus(string text)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated || _statusLabel == null) return;
+            try { _statusLabel.Text = text; }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
 
         private IProgress<string> CurrentProgress()
