@@ -74,6 +74,12 @@ namespace AicNoMosaic
     {
         public static string GamePath { get; internal set; }
 
+        /// <summary>工具启动并识别到游戏目录后，是否自动检查并更新 BepInEx（默认开启）。</summary>
+        public static bool AutoUpdateBepInEx { get; internal set; } = true;
+
+        /// <summary>上次成功检查 BepInEx 新版本的时间（UTC ticks，0 = 从未）。</summary>
+        public static long LastBepInExCheckUtcTicks { get; internal set; }
+
         private static string FilePath()
         {
             string dir = Path.Combine(
@@ -86,19 +92,32 @@ namespace AicNoMosaic
         public static void Load()
         {
             GamePath = "";
+            AutoUpdateBepInEx = true;          // 缺省开启：老版本 settings.txt 里没有这个键
+            LastBepInExCheckUtcTicks = 0;
+
             try
             {
                 string fp = FilePath();
                 if (!File.Exists(fp)) return;
+
                 foreach (string lineRaw in File.ReadAllLines(fp))
                 {
                     string line = lineRaw.Trim();
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
-                    if (line.Substring(0, eq).Trim() == "GamePath")
+
+                    string key = line.Substring(0, eq).Trim();
+                    string value = line.Substring(eq + 1).Trim();
+
+                    if (key == "GamePath") GamePath = value;
+                    else if (key == "AutoUpdateBepInEx")
                     {
-                        GamePath = line.Substring(eq + 1).Trim();
-                        return;
+                        AutoUpdateBepInEx = !(value == "0" || string.Equals(value, "false", StringComparison.OrdinalIgnoreCase));
+                    }
+                    else if (key == "LastBepInExCheckUtc")
+                    {
+                        long ticks;
+                        if (long.TryParse(value, out ticks)) LastBepInExCheckUtcTicks = ticks;
                     }
                 }
             }
@@ -111,6 +130,8 @@ namespace AicNoMosaic
             {
                 var sb = new StringBuilder();
                 sb.AppendLine("GamePath=" + (GamePath ?? ""));
+                sb.AppendLine("AutoUpdateBepInEx=" + (AutoUpdateBepInEx ? "1" : "0"));
+                sb.AppendLine("LastBepInExCheckUtc=" + LastBepInExCheckUtcTicks.ToString());
                 File.WriteAllText(FilePath(), sb.ToString());
             }
             catch { }

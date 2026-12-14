@@ -51,24 +51,60 @@ app.manifest / App.config  高 DPI（PerMonitorV2）清单与运行时配置
 高 DPI：exe 内嵌 `app.manifest`（`dpiAware=true` + `PerMonitorV2`），并在 `App.config` 里给 WinForms 加
 `DpiAwareness=PerMonitorV2`，高分屏下界面不糊、不串行。
 
-### BepInEx 自动安装（v2.7+）
+### BepInEx 自动安装与自动更新（v2.8+）
 
-工具栏里「② 安装 BepInEx 框架（自动下载）」把"先去 GitHub 找 BepInEx"这一步也省掉了：
+「② 安装 BepInEx 框架」把"先去 GitHub 找 BepInEx、再判断要不要升级"全部接管。
+**工具代码里没有写死任何 BepInEx 版本号或哈希** —— 装哪个版本、用什么哈希校验，都是运行时从 GitHub 取的。
 
-- **固定版本**：`BepInExInstaller.PinVersion = 5.4.23.6`（Windows x64 发布包，实测通过；编译锚仍是 5.4.21 的 `BepInEx.Core`）；
-- **下载 → 校验 → 解压**：`HttpClient`（强制 TLS 1.2，10 分钟超时，3 次重试 + 10% 进度回调）→
-  比对固定 SHA256 `6c57a714…0755` 与字节数 → `ZipFile` 解压到临时目录 → 只把
-  `winhttp.dll` / `doorstop_config.ini` / `.doorstop_version` / `BepInEx\` 写进游戏根目录（不改游戏本体任何文件）；
-- **缓存**：安装包存 `%LOCALAPPDATA%\AIC_NoMosaic\cache\`，命中且哈希正确就跳过下载；
-- **离线回退**：下载失败弹窗可直接选已下载好的 zip（菜单「工具 → 从本地 zip 安装 BepInEx」），
-  本地包不匹配官方哈希时按包内结构校验（必须含 `BepInEx/core/BepInEx.dll`）；
-- **守卫**：先检查游戏目录合法、游戏未运行（独占打开 `Assembly-CSharp.dll`/`winhttp.dll` 测占用），
-  写盘后复核 `winhttp.dll` + `BepInEx/core/BepInEx.dll` 都在，缺一个就报"写入后校验失败"；
-- **装完顺带引导**：询问是否启动一次游戏（生成 `BepInEx/config`、`plugins`；其实目录已预建，启动只是生成格式化的原生配置），
-  再问是否立即「③ 释放去码插件」。
+#### 版本从哪来（`BepInExRelease.cs`）
 
-同一个安装器也用于升级：已装 BepInEx 时按钮变成「② BepInEx 已安装（点击重装/修复）」，
-覆盖安装只替换核心文件，`BepInEx\config` 与 `plugins\` 原样保留。
+三级通道，逐级退让：
+
+1. **API 主通道**：`GET https://api.github.com/repos/BepInEx/BepInEx/releases/latest`
+   → `tag_name`（版本）+ `assets[]`（资源名、`size`、`digest: sha256:…`、`browser_download_url`）。
+   资源按**规则**挑而不是拼名字：`BepInEx_win_x64_*` 优先、回退 `BepInEx_x64_*`，
+   排除 `Patcher` / `x86` / `linux` / `macos` / `_be`（bleeding-edge）。
+2. **兜底通道（403 限流时）**：`HEAD releases/latest` 不跟随重定向，从 302 的 `Location` 解析 tag，
+   再按候选名（`_win_x64_<v>.zip` / `_x64_<v>.zip` / `…<v>.0.zip`）HEAD 探测真实资源；
+   这条通道拿不到官方 digest，改由「大小 + 包结构 + 版本绑定」校验。
+3. **元数据缓存**：`cache/latest-release.json`。自动检查 6 小时内直接复用（不联网）；
+   联网失败时退回旧缓存并在状态栏注明。
+
+可选：设置环境变量 `GITHUB_TOKEN` 把 API 限额从 60 次/小时抬到 5000 次/小时。
+
+#### 完整性怎么校验（不写死哈希，强度不降）
+
+| 层级 | 手段 | 场景 |
+|---|---|---|
+| 主 | GitHub 官方 `digest`（sha256） | API 通道（绝大多数情况） |
+| 次 | `size` 必须等于 API 值 + zip 必须含 `winhttp.dll`/`doorstop_config.ini`/`BepInEx/core/BepInEx.dll` + **包内 `BepInEx.dll` 版本 == 目标版本** | 兜底通道（无 digest）/ 本地 zip |
+| 缓存 | 首次下载后写旁注 `<zip>.sha256`（实测哈希 + 版本）；无 digest 时缓存必须与旁注一致 | 复用缓存 / 离线安装 |
+| 落盘 | 写完复核盘上版本 == 包内版本、`winhttp.dll` 存在 | 所有安装路径 |
+
+「包内版本 == 目标版本」同时挡住「用最新版元数据配一个旧包」的拼接。
+
+#### 自动检查与自动更新
+
+- 启动后（窗体显示时）若**已装** BepInEx：读 `BepInEx/core/BepInEx.dll` 的版本资源（`FileVersionInfo`）
+  与最新版比较；有新版且 **游戏未运行** → 静默下载并更新，状态栏显示进度，**不弹模态框**；
+  游戏在跑则只提示「请关闭游戏后点 ② 更新」。
+- 已是最新 → 状态栏一行「BepInEx x 已是最新」，不下载任何东西。
+- 已装版本比最新版还新（用户自装 beta）→ **不降级**。
+- 版本读不出（第三方构建）→ 视为「版本未知」，**不自动覆盖**，按钮提示「点击重装/修复」。
+- 主界面复选框「启动时自动检查并更新 BepInEx」可关（写 `%AppData%\AIC_nomosaic_tool\settings.txt`
+  的 `AutoUpdateBepInEx=0`）；关掉后仍可点 ② 或菜单「工具 → 检查 BepInEx 更新」手动触发。
+- ② 按钮文案随状态变：未装「安装…（自动下载最新版）」／已装「BepInEx x（已是最新）」／
+  有新版「BepInEx x → y（点击更新）」／版本未知「版本未知（点击重装/修复）」。
+
+#### 菜单与离线路径
+
+- `工具 → 检查 BepInEx 更新…`：只查询并报告，不写盘。
+- `工具 → 安装或更新 BepInEx 框架…`：等同点 ②（强制刷新版本信息）。
+- `工具 → 从本地 zip 安装 BepInEx…`：离线兜底，版本从包内读，不预设。
+- `工具 → 从缓存离线安装 BepInEx…`：完全断网时用已校验过的缓存包安装。
+
+安装只写 `winhttp.dll` / `doorstop_config.ini` / `.doorstop_version` / `BepInEx\`，
+**不碰游戏本体**，也不覆盖 `BepInEx\config` 与 `BepInEx\plugins\`（升级时配置与插件原样保留）。
 
 构建（任何装有 .NET 8/10 SDK 的机器，含 Linux）：
 ```bash
@@ -107,8 +143,8 @@ dotnet build src/AIC_nomosaic_bepinex -c Release
 ```
 
 安装（当前插件版本 **2.10.0**）：
-1. 用工具点「② 安装 BepInEx 框架（自动下载）」——自动装好 BepInEx 5.4.23.6 x64（见上节）；
-   手动方式：下载 [BepInEx 5.4.23.6 x64](https://github.com/BepInEx/BepInEx/releases)（Unity Mono 版）解压到游戏目录，先启动一次游戏完成初始化；
+1. 用工具点「② 安装 BepInEx 框架（自动下载最新版）」——自动装好 GitHub 上最新的 BepInEx 5 正式版（见上节）；
+   手动方式：从 [BepInEx releases](https://github.com/BepInEx/BepInEx/releases) 取最新 Windows x64 包解压到游戏目录，先启动一次游戏完成初始化；
 2. 把 `AIC_nomosaic_bepinex.dll` 放进 `BepInEx/plugins/`（或直接用工具「③ 释放去码插件」）；
 3. 开关：`BepInEx/config/me.dawnlc.aic.nomosaic.cfg`（或 F1 配置管理器热切换），或游戏内独立「插件设置」页。
 

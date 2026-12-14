@@ -12,7 +12,7 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 ## 自动全版本补丁安装工具
 补丁点由 dnlib 自动定位，旧版本与后续更新都不需要为每个版本单独出包（实测范围见下）
  - 下载工具，放到游戏主程序AliceInCradle.exe所在的目录运行（放在游戏目录可自动识别，也可以放在任意位置手动选择游戏目录）  
- - 点「**② 安装 BepInEx 框架（自动下载）**」，工具会从 GitHub 下载 BepInEx 5.4.23.6 x64（约 0.6 MB）、校验 SHA256 后解压到游戏目录（不改游戏本体文件，装完直接进插件方式）
+ - 点「**② 安装 BepInEx 框架（自动下载最新版）**」，工具会去 GitHub 取 **BepInEx 最新正式版**（约 0.6 MB）、按官方 SHA256/大小校验后解压到游戏目录（不改游戏本体文件，装完直接进插件方式）；已装过的话按钮会显示当前版本，并**自动检查更新**
  - 点「**③ 安装/释放补丁**」，等待 5-10s 即可安装成功；不需要 BepInEx 时仍可走静态补丁（自动备份原 DLL）
  - **自动维护游戏完整性清单**：静态补丁改完 `Assembly-CSharp.dll` 后会同步 `AliceInCradle_Data/StreamingAssets/_sha.txt` 中该条目的哈希（只改已有条目、绝不新增；首次修改留 `.orig` 备份，卸载时逐字节还原）
  - 菜单「**完整性清单体检**」可只读核对清单与磁盘是否一致，不写任何文件
@@ -30,8 +30,11 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
  - 使用dnlib修改FnDrawMosaic返回值实现补丁
 
 3.BepInEx 插件方式（检测到 BepInEx 时自动切换）
- - **BepInEx 由工具自动安装（v2.7+）**：点「② 安装 BepInEx 框架」即可，固定 5.4.23.6 x64、SHA256 校验、安装包缓存到
-   %LOCALAPPDATA%\AIC_NoMosaic\cache；下载失败可用菜单「工具 → 从本地 zip 安装 BepInEx」离线安装
+ - **BepInEx 由工具自动安装并保持最新（v2.8+）**：点「② 安装 BepInEx 框架」即可 —— 装哪个版本由 GitHub 的
+   `releases/latest` 决定（工具内不写死版本号与哈希），完整性用官方 `digest`(sha256) + 大小 + 包内版本绑定校验；
+   启动时自动比对已装版本，有新正式版就在游戏未运行时自动更新（界面上可勾选关闭）
+ - 安装包缓存到 `%LOCALAPPDATA%\AIC_NoMosaic\cache`（同一版本不重复下载）；下载失败可用菜单
+   「工具 → 从本地 zip 安装 BepInEx」或「从缓存离线安装」
  - 工具释放插件到 BepInEx/plugins/AIC_nomosaic_bepinex.dll，不改任何游戏文件
  - 运行时 Harmony 拦截 nel.MosaicShower.FnDrawMosaic（Prefix 短路原方法体）——
    游戏更新免重打，删除插件文件即完全还原
@@ -96,9 +99,17 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 ![游戏内「插件设置」独立页](docs/assets/settings-ui.png)
 
 **Q：工具下载 BepInEx 失败 / 我这网络打不开 GitHub？**
-点「② 安装 BepInEx 框架」时如果下载失败，工具会自动提示改用本地 zip：用浏览器（或代理）下载
-`BepInEx_win_x64_5.4.23.6.zip`（[release 页](https://github.com/BepInEx/BepInEx/releases)），
-再走菜单「工具 → 从本地 zip 安装 BepInEx」。已成功下载过一次的机器会复用本地缓存，不需要重复下载。
+工具会依次尝试：GitHub API `releases/latest` → `releases/latest` 重定向探测 → 本地缓存的版本信息。
+都失败时会提示改用本地 zip：用浏览器（或代理）从 [release 页](https://github.com/BepInEx/BepInEx/releases)
+下载 Windows x64 的 zip，再走菜单「工具 → 从本地 zip 安装 BepInEx」。已成功下载过一次的机器会复用缓存。
+
+**Q：GitHub API 报限流（403）怎么办？**
+未认证的 GitHub API 每小时只有 60 次（同一出口 IP 共享）。工具做了三件事：自动检查 6 小时内不重复联网、
+限流时自动改走重定向探测、失败时退回本地缓存。想彻底避免，可设置环境变量 `GITHUB_TOKEN`（任意只读 PAT）后重启工具。
+
+**Q：怎么关掉「自动更新 BepInEx」？**
+主界面 ② 按钮下面的复选框「启动时自动检查并更新 BepInEx」取消勾选即可（会记住设置）。
+关掉后仍可随时点 ② 或菜单「工具 → 检查 BepInEx 更新」手动检查；有新版时按钮会显示「旧版本 → 新版本」。
 
 **Q：游戏更新后补丁失效？**
 静态补丁会被更新覆盖，重新安装一次即可；装了 BepInEx 的玩家用插件方式（不改游戏文件），更新后仍然生效。

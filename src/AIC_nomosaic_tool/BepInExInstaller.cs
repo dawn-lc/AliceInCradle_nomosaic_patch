@@ -1,7 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
-using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
@@ -9,33 +9,17 @@ using System.Threading;
 namespace AicNoMosaic
 {
     /// <summary>
-    /// BepInEx 框架的自动下载与安装（v2.7）。
+    /// BepInEx 框架的安装（v2.8：始终安装 GitHub 最新正式版）。
     ///
-    /// 玩家不再需要手动去 GitHub 下载解压：工具从官方 release 下载固定版本的
-    /// Windows x64 包，先比对 SHA256（固定值，防止镜像/劫持被投毒），
-    /// 再只把 winhttp.dll / doorstop_config.ini / BepInEx\ 解压进游戏目录。
+    /// 代码里不写任何具体版本号、资源名或哈希：版本与资源由 <see cref="BepInExRelease"/> 运行时查得，
+    /// 完整性校验按「GitHub 官方 digest → 大小 + 包结构 + 版本绑定 → 缓存旁注哈希」三级退让。
     ///
-    /// 网络不可达时提供两条回退：本地缓存 zip 复用、用户手动选择已下载的 zip。
-    ///
-    /// 关键事实（实测 5.4.23.6 的发布包结构）：
+    /// 发布包结构（BepInEx 5 的 Windows x64 包）：
     ///   winhttp.dll / doorstop_config.ini / .doorstop_version / changelog.txt / BepInEx/core/*
-    /// 因此安装只需要把前三项与 BepInEx\ 落到游戏根目录，不改动游戏本体任何文件。
+    /// 只把前三项与 BepInEx\ 落到游戏根，不改动游戏本体任何文件；BepInEx\config 与 plugins\ 不覆盖。
     /// </summary>
     internal static class BepInExInstaller
     {
-        /// <summary>固定版本：与本项目实测通过的 BepInEx 5.4.23.x 对齐。</summary>
-        public const string PinVersion = "5.4.23.6";
-
-        private const string AssetName = "BepInEx_win_x64_5.4.23.6.zip";
-        private const string DownloadUrl =
-            "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip";
-
-        /// <summary>发布包 SHA256（实测 642076 字节）。哈希不符一律拒绝写入。</summary>
-        private const string ExpectedSha256 = "6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755";
-        private const long ExpectedSize = 642076;
-
-        public const string ReleasesUrl = "https://github.com/BepInEx/BepInEx/releases";
-
         /// <summary>允许落进游戏根目录的顶层文件（其余顶层条目忽略，避免把 changelog 塞进游戏目录）。</summary>
         private static readonly string[] RootWhitelist =
         {
@@ -44,11 +28,15 @@ namespace AicNoMosaic
             ".doorstop_version",
         };
 
+        /// <summary>缓存中最多保留几个版本的安装包（按写入时间淘汰旧的）。</summary>
+        private const int CacheKeep = 3;
+
         internal sealed class InstallResult
         {
-            public string Version;
-            public string Source;
-            public string Note;
+            public string Version;          // 实际安装的版本（从包内 BepInEx.dll 读出）
+            public string PreviousVersion;  // 安装前盘上的版本（无则空）
+            public bool Updated;            // 是否为升级（新版本 > 旧版本）
+            public string Source;           // 来源描述（GitHub 最新版 / 本地缓存 / 本地 zip）
             public int FileCount;
         }
 
@@ -62,37 +50,82 @@ namespace AicNoMosaic
             }
         }
 
-        public static string CachedZipPath
-        {
-            get { return Path.Combine(CacheDir, AssetName); }
-        }
-
-        /// <summary>缓存里是否已有一份完整、哈希正确的安装包。</summary>
-        public static bool HasValidCache()
-        {
-            try
-            {
-                string path = CachedZipPath;
-                if (!File.Exists(path)) return false;
-                string sha = ComputeFileSha256(path);
-                return string.Equals(sha, ExpectedSha256, StringComparison.OrdinalIgnoreCase);
-            }
-            catch { return false; }
-        }
+        // ============================ 已装版本 ============================
 
         /// <summary>
-        /// 自动安装入口：优先用本地缓存 → 否则从 GitHub 下载并校验 → 解压落位。
-        /// 完成后 BepInEx\core\BepInEx.dll 与 winhttp.dll 必须存在，否则视为失败。
+        /// 读游戏目录里已安装的 BepInEx 版本（BepInEx\core\BepInEx.dll 的版本资源）。
+        /// 读不出返回空串 —— 调用方必须把「空」当成「版本未知」，不要当成最新。
         /// </summary>
+        public static string GetInstalledVersion(string gameRoot)
+        {
+            if (string.IsNullOrEmpty(gameRoot)) return "";
+            try
+            {
+                string dll = Path.Combine(gameRoot, "BepInEx", "core", "BepInEx.dll");
+                if (!File.Exists(dll)) return "";
+
+                FileVersionInfo info = FileVersionInfo.GetVersionInfo(dll);
+
+                string text = BepInExRelease.NormalizeVersion(info.FileVersion);
+                if (IsUsable(text)) return text;
+
+                text = BepInExRelease.NormalizeVersion(info.ProductVersion);
+                if (IsUsable(text)) return text;
+
+                string numeric = info.FileMajorPart + "." + info.FileMinorPart + "." +
+                                 info.FileBuildPart + "." + info.FilePrivatePart;
+                text = BepInExRelease.NormalizeVersion(numeric);
+                if (IsUsable(text)) return text;
+
+                return "";
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        /// <summary>0.0.0.0 / 空串 这类占位版本不算有效版本。</summary>
+        private static bool IsUsable(string version)
+        {
+            if (string.IsNullOrEmpty(version)) return false;
+            bool hasDigit = false;
+            for (int i = 0; i < version.Length; i++)
+            {
+                char c = version[i];
+                if (char.IsDigit(c)) { hasDigit = true; continue; }
+                if (c != '.') return false;   // 只接受点分数字
+            }
+            if (!hasDigit) return false;
+            if (BepInExRelease.CompareVersions(version, "0.0.0.0") == 0) return false;
+            return true;
+        }
+
+        // ============================ 对外入口 ============================
+
+        /// <summary>查最新版并安装（一次性入口，测试/兼容用）。</summary>
         public static InstallResult InstallFromWeb(string gameRoot, IProgress<string> progress, CancellationToken token)
         {
             EnsureGameReady(gameRoot);
-            string source;
-            string zip = EnsureZipAvailable(progress, token, out source);
-            return InstallZip(gameRoot, zip, source, progress, token);
+            BepInExRelease.ReleaseInfo info = BepInExRelease.QueryLatest(false, progress, token);
+            return Install(gameRoot, info, progress, token);
         }
 
-        /// <summary>本地 zip 回退：网络不可用/用户已有安装包时使用（不强制哈希，但会校验包内结构）。</summary>
+        /// <summary>按已知的最新版信息安装：缓存命中直接用，否则下载并校验。</summary>
+        public static InstallResult Install(string gameRoot, BepInExRelease.ReleaseInfo info,
+            IProgress<string> progress, CancellationToken token)
+        {
+            EnsureGameReady(gameRoot);
+            if (info == null) throw new InvalidOperationException("没有可安装的版本信息。");
+
+            string zip = EnsurePackage(info, progress, token);
+            InstallResult result = InstallZip(gameRoot, zip, info.Version,
+                "GitHub 最新版 " + info.Version, progress, token);
+            PruneCache(CacheKeep);
+            return result;
+        }
+
+        /// <summary>本地 zip 回退：网络不可用/用户已有安装包时使用（版本从包内读，不写死）。</summary>
         public static InstallResult InstallFromLocalZip(string gameRoot, string zipPath,
             IProgress<string> progress, CancellationToken token)
         {
@@ -100,60 +133,81 @@ namespace AicNoMosaic
             if (string.IsNullOrEmpty(zipPath) || !File.Exists(zipPath))
                 throw new InvalidOperationException("所选压缩包不存在。");
 
-            string note = "";
-            string sha = ComputeFileSha256(zipPath);
-            if (string.Equals(sha, ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                note = "（本地包哈希与官方 " + PinVersion + " 一致）";
-            }
-            else
-            {
-                long len = new FileInfo(zipPath).Length;
-                note = "（未匹配官方哈希，按包内结构校验兜底：文件 " + len + " 字节）";
-            }
             Report(progress, "正在检查本地压缩包 …");
-            return InstallZip(gameRoot, zipPath, "本地 zip" + note, progress, token);
+            return InstallZip(gameRoot, zipPath, null,
+                "本地 zip（" + Path.GetFileName(zipPath) + "）", progress, token);
+        }
+
+        /// <summary>完全离线时用缓存里的安装包（版本取自缓存旁注/包内）。</summary>
+        public static InstallResult InstallFromCachedZip(string gameRoot,
+            IProgress<string> progress, CancellationToken token)
+        {
+            EnsureGameReady(gameRoot);
+            string path;
+            string version;
+            if (!TryFindNewestCached(out path, out version))
+                throw new InvalidOperationException("本地缓存里没有可用的 BepInEx 安装包，请联网安装或改用本地 zip。");
+
+            return InstallZip(gameRoot, path, string.IsNullOrEmpty(version) ? null : version,
+                "本地缓存 " + (string.IsNullOrEmpty(version) ? Path.GetFileName(path) : version),
+                progress, token);
+        }
+
+        /// <summary>缓存里是否已有可用安装包（离线安装入口的可用性判断）。</summary>
+        public static bool HasCachedPackage()
+        {
+            string path;
+            string version;
+            return TryFindNewestCached(out path, out version);
         }
 
         // ============================ 下载 ============================
 
-        /// <summary>返回可用的 zip 路径：缓存命中直接复用，否则下载到缓存目录（带重试）。</summary>
-        private static string EnsureZipAvailable(IProgress<string> progress, CancellationToken token, out string source)
+        /// <summary>返回可用的 zip 路径：缓存有效直接复用，否则下载到缓存目录（带重试）。</summary>
+        private static string EnsurePackage(BepInExRelease.ReleaseInfo info,
+            IProgress<string> progress, CancellationToken token)
         {
-            if (HasValidCache())
+            Directory.CreateDirectory(CacheDir);
+            CleanupPartials();
+
+            string target = Path.Combine(CacheDir, SanitizeFileName(info.AssetName));
+            if (VerifyCached(target, info))
             {
-                source = "本地缓存";
-                Report(progress, "已找到本地缓存的 BepInEx " + PinVersion + " 安装包，跳过下载");
-                return CachedZipPath;
+                EnsureSidecar(target, info);   // 考量: digest 校验通过也补写旁注，便于日后无 digest/离线时复用
+                Report(progress, "已找到本地缓存的 BepInEx " + info.Version + "，跳过下载");
+                return target;
             }
 
-            Directory.CreateDirectory(CacheDir);
-            string part = CachedZipPath + ".part";
+            string part = target + ".part";
             Exception lastError = null;
 
             for (int attempt = 1; attempt <= 3; attempt++)
             {
+                token.ThrowIfCancellationRequested();
                 try
                 {
-                    if (File.Exists(part)) File.Delete(part);
-                    Report(progress, "正在下载 BepInEx " + PinVersion + "（第 " + attempt + "/3 次）…");
-                    DownloadOnce(DownloadUrl, part, progress, token);
+                    TryDelete(part);
+                    Report(progress, "正在下载 BepInEx " + info.Version + "（第 " + attempt + "/3 次）…");
+                    DownloadOnce(info, part, progress, token);
+
+                    long size = new FileInfo(part).Length;
+                    if (info.AssetSize > 0 && size != info.AssetSize)
+                        throw new InvalidOperationException(
+                            "下载大小不符（期望 " + info.AssetSize + " 字节，实际 " + size + " 字节），文件不完整。");
 
                     string sha = ComputeFileSha256(part);
-                    long size = new FileInfo(part).Length;
-                    if (size != ExpectedSize || !string.Equals(sha, ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(info.AssetSha256) &&
+                        !string.Equals(sha, info.AssetSha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        TryDelete(part);
                         throw new InvalidOperationException(
-                            "下载内容校验失败（大小 " + size + " 字节，SHA256 " + sha + "）。\n" +
-                            "可能被网络中间层篡改或下载不完整，已丢弃该文件。");
+                            "下载内容 SHA256 与 GitHub 公布的不一致（" + sha + "），已丢弃。");
                     }
 
-                    if (File.Exists(CachedZipPath)) File.Delete(CachedZipPath);
-                    File.Move(part, CachedZipPath);
-                    source = "网络下载";
-                    Report(progress, "下载完成，SHA256 校验通过");
-                    return CachedZipPath;
+                    TryDelete(target);
+                    File.Move(part, target);
+                    WriteSidecar(target, sha, info);
+                    Report(progress, "下载完成，校验通过");
+                    return target;
                 }
                 catch (Exception ex)
                 {
@@ -165,37 +219,33 @@ namespace AicNoMosaic
             }
 
             throw new InvalidOperationException(
-                "无法下载 BepInEx（已重试 3 次）：" + (lastError == null ? "未知错误" : lastError.Message) +
-                "\n可尝试：①检查代理/网络能否访问 GitHub；②用真实浏览器下载 " + AssetName +
-                " 后，在菜单「工具 → 从本地 zip 安装 BepInEx」离线安装。",
+                "无法下载 BepInEx " + info.Version + "（已重试 3 次）：" +
+                (lastError == null ? "未知错误" : lastError.Message) +
+                "\n可尝试：①检查代理/网络能否访问 GitHub 或设置 GITHUB_TOKEN；" +
+                "②在菜单「工具 → 从本地 zip 安装 BepInEx…」离线安装。",
                 lastError);
         }
 
-        private static void DownloadOnce(string url, string destPath, IProgress<string> progress, CancellationToken token)
+        private static void DownloadOnce(BepInExRelease.ReleaseInfo info, string destPath,
+            IProgress<string> progress, CancellationToken token)
         {
-            // net48 默认可能仍协商 TLS 1.0；GitHub release 必须 TLS 1.2+
-            try
+            using (var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
             {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            }
-            catch { }
+                try { client.DefaultRequestHeaders.UserAgent.ParseAdd("AIC_nomosaic_tool"); } catch { }
 
-            using (var client = new HttpClient())
-            {
-                client.Timeout = TimeSpan.FromMinutes(10);
-                try { client.DefaultRequestHeaders.UserAgent.ParseAdd("AIC_nomosaic_tool/" + PinVersion); } catch { }
-
-                using (var response = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token)
-                                             .GetAwaiter().GetResult())
+                using (var response = client
+                    .GetAsync(info.AssetUrl, HttpCompletionOption.ResponseHeadersRead, token)
+                    .GetAwaiter().GetResult())
                 {
                     if (!response.IsSuccessStatusCode)
                     {
                         throw new InvalidOperationException(
-                            "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + "（" + url + "）");
+                            "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + "（" + info.AssetUrl + "）");
                     }
 
-                    long total = response.Content.Headers.ContentLength ?? ExpectedSize;
+                    long total = response.Content.Headers.ContentLength ?? info.AssetSize;
                     int lastPercent = -1;
+
                     using (Stream src = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
                     using (var dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
                     {
@@ -207,11 +257,12 @@ namespace AicNoMosaic
                             token.ThrowIfCancellationRequested();
                             dst.Write(buffer, 0, n);
                             read += n;
+
                             int percent = (int)Math.Min(100, read * 100 / Math.Max(1, total));
                             if (percent != lastPercent && percent % 10 == 0)
                             {
                                 lastPercent = percent;
-                                Report(progress, "正在下载 BepInEx " + PinVersion + " … " + percent + "%");
+                                Report(progress, "正在下载 BepInEx " + info.Version + " … " + percent + "%");
                             }
                         }
                     }
@@ -219,19 +270,162 @@ namespace AicNoMosaic
             }
         }
 
+        // ============================ 缓存校验 ============================
+
+        private static bool VerifyCached(string path, BepInExRelease.ReleaseInfo info)
+        {
+            try
+            {
+                if (!File.Exists(path)) return false;
+
+                long size = new FileInfo(path).Length;
+                if (info.AssetSize > 0 && size != info.AssetSize) return false;
+
+                string sha = ComputeFileSha256(path);
+
+                if (!string.IsNullOrEmpty(info.AssetSha256))
+                    return string.Equals(sha, info.AssetSha256, StringComparison.OrdinalIgnoreCase);
+
+                // API 未给 digest：要求与首次下载时记录的旁注哈希一致（缓存内容不得被替换）
+                string sidecarSha;
+                string sidecarVersion;
+                if (!TryReadSidecar(path, out sidecarSha, out sidecarVersion)) return false;
+                if (!string.Equals(sha, sidecarSha, StringComparison.OrdinalIgnoreCase)) return false;
+                return BepInExRelease.CompareVersions(sidecarVersion, info.Version) == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>旁注缺失/版本不符时补写（内容取自当前文件实测哈希）。</summary>
+        private static void EnsureSidecar(string zipPath, BepInExRelease.ReleaseInfo info)
+        {
+            try
+            {
+                string sha;
+                string version;
+                if (TryReadSidecar(zipPath, out sha, out version) &&
+                    BepInExRelease.CompareVersions(version, info.Version) == 0)
+                {
+                    return;
+                }
+                WriteSidecar(zipPath, ComputeFileSha256(zipPath), info);
+            }
+            catch { }
+        }
+
+        private static void WriteSidecar(string zipPath, string sha256, BepInExRelease.ReleaseInfo info)
+        {
+            try
+            {
+                File.WriteAllText(zipPath + ".sha256",
+                    sha256 + "\n" + (info.AssetName ?? "") + "\n" + (info.Version ?? "") + "\n" +
+                    DateTime.UtcNow.Ticks + "\n");
+            }
+            catch { }
+        }
+
+        private static bool TryReadSidecar(string zipPath, out string sha256, out string version)
+        {
+            sha256 = null;
+            version = null;
+            try
+            {
+                string path = zipPath + ".sha256";
+                if (!File.Exists(path)) return false;
+                string[] lines = File.ReadAllLines(path);
+                if (lines.Length < 3) return false;
+                sha256 = lines[0].Trim();
+                version = lines[2].Trim();
+                return sha256.Length == 64;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool TryFindNewestCached(out string path, out string version)
+        {
+            path = null;
+            version = null;
+            try
+            {
+                if (!Directory.Exists(CacheDir)) return false;
+                FileInfo[] files = new DirectoryInfo(CacheDir).GetFiles("*.zip");
+                Array.Sort(files, (a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+
+                foreach (FileInfo file in files)
+                {
+                    string sha;
+                    string ver;
+                    if (!TryReadSidecar(file.FullName, out sha, out ver)) continue;
+                    if (!string.Equals(sha, ComputeFileSha256(file.FullName), StringComparison.OrdinalIgnoreCase)) continue;
+
+                    path = file.FullName;
+                    version = ver;
+                    return true;
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void PruneCache(int keep)
+        {
+            try
+            {
+                if (!Directory.Exists(CacheDir)) return;
+                FileInfo[] files = new DirectoryInfo(CacheDir).GetFiles("*.zip");
+                Array.Sort(files, (a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+                for (int i = keep; i < files.Length; i++)
+                {
+                    TryDelete(files[i].FullName);
+                    TryDelete(files[i].FullName + ".sha256");
+                }
+            }
+            catch { }
+        }
+
+        private static void CleanupPartials()
+        {
+            try
+            {
+                if (!Directory.Exists(CacheDir)) return;
+                foreach (string part in Directory.GetFiles(CacheDir, "*.part"))
+                {
+                    // 只清理 1 小时以上的残留，避免打断并发下载
+                    try
+                    {
+                        if (DateTime.UtcNow - File.GetLastWriteTimeUtc(part) > TimeSpan.FromHours(1))
+                            File.Delete(part);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         // ============================ 解压/落位 ============================
 
-        private static InstallResult InstallZip(string gameRoot, string zipPath, string source,
-            IProgress<string> progress, CancellationToken token)
+        private static InstallResult InstallZip(string gameRoot, string zipPath, string expectedVersion,
+            string source, IProgress<string> progress, CancellationToken token)
         {
             EnsureGameClosed(gameRoot);
 
             string tempDir = Path.Combine(Path.GetTempPath(), "AIC_BepInEx_" + Guid.NewGuid().ToString("N"));
             int extracted = 0;
+
             try
             {
                 Directory.CreateDirectory(tempDir);
                 Report(progress, "正在解压 BepInEx …");
+
                 try
                 {
                     using (ZipArchive zip = ZipFile.OpenRead(zipPath))
@@ -265,26 +459,48 @@ namespace AicNoMosaic
                     throw new InvalidOperationException(
                         "这个压缩包里找不到 BepInEx\\core\\BepInEx.dll，不是 BepInEx 5 的 Windows x64 发布包。");
 
+                // 版本绑定：包内版本必须等于要安装的版本（防「最新版元数据 + 其它包」被拼装）
+                string packageVersion = GetInstalledVersion(tempDir);
+                if (packageVersion.Length == 0)
+                    throw new InvalidOperationException(
+                        "安装包里的 BepInEx\\core\\BepInEx.dll 读不出版本，无法确认装的是哪个版本，已中止。");
+
+                if (!string.IsNullOrEmpty(expectedVersion) &&
+                    BepInExRelease.CompareVersions(packageVersion, expectedVersion) != 0)
+                {
+                    throw new InvalidOperationException(
+                        "安装包版本（" + packageVersion + "）与目标版本（" + expectedVersion + "）不一致，已中止以免装错版本。");
+                }
+
+                string previousVersion = GetInstalledVersion(gameRoot);
+
                 Report(progress, "正在写入游戏目录（" + extracted + " 个文件）…");
                 CopyTree(tempDir, gameRoot, token);
 
                 Directory.CreateDirectory(Path.Combine(gameRoot, "BepInEx", "plugins"));
                 Directory.CreateDirectory(Path.Combine(gameRoot, "BepInEx", "config"));
 
-                if (!File.Exists(Path.Combine(gameRoot, "winhttp.dll")) ||
-                    !BepInExDeployer.IsFrameworkPresent(gameRoot))
-                {
+                if (!File.Exists(Path.Combine(gameRoot, "winhttp.dll")))
                     throw new InvalidOperationException(
-                        "写入后校验失败：winhttp.dll 或 BepInEx\\core\\BepInEx.dll 缺失。\n" +
+                        "写入后校验失败：winhttp.dll 不存在。\n" +
                         "请确认游戏目录可写（Program Files 等受保护目录需要以管理员运行本工具）。");
-                }
+
+                string onDisk = GetInstalledVersion(gameRoot);
+                if (onDisk.Length == 0)
+                    throw new InvalidOperationException(
+                        "写入后校验失败：读不到 BepInEx\\core\\BepInEx.dll 的版本，安装可能不完整。");
+                if (BepInExRelease.CompareVersions(onDisk, packageVersion) != 0)
+                    throw new InvalidOperationException(
+                        "写入后校验失败：盘上版本 " + onDisk + " 与安装包版本 " + packageVersion + " 不一致。");
 
                 return new InstallResult
                 {
-                    Version = PinVersion,
+                    Version = packageVersion,
+                    PreviousVersion = previousVersion,
+                    Updated = previousVersion.Length > 0 &&
+                              BepInExRelease.CompareVersions(packageVersion, previousVersion) > 0,
                     Source = source,
                     FileCount = extracted,
-                    Note = "",
                 };
             }
             finally
@@ -306,6 +522,7 @@ namespace AicNoMosaic
         private static void CopyTree(string fromDir, string toDir, CancellationToken token)
         {
             Directory.CreateDirectory(toDir);
+
             foreach (string file in Directory.GetFiles(fromDir))
             {
                 token.ThrowIfCancellationRequested();
@@ -326,10 +543,9 @@ namespace AicNoMosaic
                         "写入 " + target + " 被拒绝，请以管理员身份运行本工具，或把游戏移出 Program Files。", ex);
                 }
             }
+
             foreach (string dir in Directory.GetDirectories(fromDir))
-            {
                 CopyTree(dir, Path.Combine(toDir, Path.GetFileName(dir)), token);
-            }
         }
 
         private static bool FilesEqual(string a, string b)
@@ -340,6 +556,7 @@ namespace AicNoMosaic
                 var fb = new FileInfo(b);
                 if (fa.Length != fb.Length) return false;
                 if (fa.Length > 8 * 1024 * 1024) return false;   // 大文件不做逐字节比较
+
                 byte[] ba = File.ReadAllBytes(a);
                 byte[] bb = File.ReadAllBytes(b);
                 if (ba.Length != bb.Length) return false;
@@ -355,8 +572,8 @@ namespace AicNoMosaic
         {
             if (!GameFiles.IsGameRoot(gameRoot))
                 throw new InvalidOperationException("请先选择游戏目录（未找到 AliceInCradle_Data\\Managed\\Assembly-CSharp.dll）。");
-            if (GameFiles.IsFileInUse(GameFiles.AssemblyPath(gameRoot)))
-                throw new InvalidOperationException("游戏正在运行，请先关闭游戏再安装 BepInEx。");
+            EnsureGameClosed(gameRoot);
+
             string winhttp = Path.Combine(gameRoot, "winhttp.dll");
             if (File.Exists(winhttp) && GameFiles.IsFileInUse(winhttp))
                 throw new InvalidOperationException("winhttp.dll 被占用（游戏正在运行），请关闭游戏后重试。");
@@ -366,6 +583,19 @@ namespace AicNoMosaic
         {
             if (GameFiles.IsFileInUse(GameFiles.AssemblyPath(gameRoot)))
                 throw new InvalidOperationException("游戏正在运行，请先关闭游戏再安装 BepInEx。");
+        }
+
+        /// <summary>游戏是否正在占用（供 UI 在自动更新前判断，避免触发异常）。</summary>
+        public static bool IsGameRunning(string gameRoot)
+        {
+            if (string.IsNullOrEmpty(gameRoot)) return false;
+            try
+            {
+                if (GameFiles.IsFileInUse(GameFiles.AssemblyPath(gameRoot))) return true;
+                string winhttp = Path.Combine(gameRoot, "winhttp.dll");
+                return File.Exists(winhttp) && GameFiles.IsFileInUse(winhttp);
+            }
+            catch { return false; }
         }
 
         public static string ComputeFileSha256(string path)
@@ -378,6 +608,15 @@ namespace AicNoMosaic
                 for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
                 return sb.ToString();
             }
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "BepInEx.zip";
+            string cleaned = name;
+            foreach (char bad in Path.GetInvalidFileNameChars())
+                cleaned = cleaned.Replace(bad, '_');
+            return cleaned;
         }
 
         private static void Report(IProgress<string> progress, string message)
