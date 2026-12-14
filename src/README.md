@@ -113,13 +113,16 @@ app.manifest / App.config  高 DPI（PerMonitorV2）清单与运行时配置
 改动这条链路（查询 / 校验 / 自动更新 / UI 触发点）后，推送前跑一次：
 
 ```bash
-dotnet build AIC_Nomosaic.sln -c Release
-python tools/verify/run_regress.py        # 0 = 全绿；1 = 有 FAIL
+dotnet test tests/AIC_nomosaic_tool.Tests -c Release      # 退出码 0 = 全绿（Skip 不算失败）
 ```
 
-覆盖 32 项断言：两条元数据通道、版本比较、全新安装 / 本地 zip / 离线缓存、版本绑定拒绝、
-损坏包、旁注守卫、脏缓存自愈、兜底不落盘、游戏占用、UI 四态（未装 / 已最新 / 关自动更新 / 切换目录）。
-逐项见 `tools/verify/CHECKLIST.md`，说明见 `tools/verify/README.md`。
+33 个 xUnit 用例：两条元数据通道、版本比较（Theory 7 组）、全新安装 / 本地 zip / 离线缓存、
+旧版升级、版本绑定拒绝、损坏包、旁注守卫、脏缓存自愈、兜底不落盘、游戏占用、
+UI 四态（未装 / 已最新 / 关自动更新 / 切换目录）、真机只读。
+逐项见 `tests/CHECKLIST.md`，说明见 `tests/README.md`。
+
+测试项目通过 `InternalsVisibleTo` 直接引用工具内部类型（不是反射字符串），改签名会编译失败；
+用例串行执行，并把自己的缓存目录与 `settings.txt` 沙箱化后还原。
 
 约定：**本地全绿才推送，一次推送**；等 CI 用 `pwsh` 后台作业而不是轮询：
 

@@ -68,7 +68,7 @@
 | 31 | 想在运行时往页签栏插第 8 个页签 | ❌ 不做：页签栏由 `ColumnRowNel.NCreateT<aBtnNel>` 一次性建，`Remake` 走容器泛型 `T=aBtn` 造裸 `aBtn`、皮肤 `row_tab` 查不到 → `initializeSkin` NRE（实测堆栈见 `docs/HARMONY.md` 7.2 坑 3） |
 | 32 | 玩家要用插件必须先自己去 GitHub 找 BepInEx 发布包、手动解压到游戏根目录，"装插件"实际是两道手工工序 | ✅ 2026-12-14 已实施：工具 v2.7 新增「② 安装 BepInEx 框架（自动下载）」——校验通过后只落 `winhttp.dll`/`doorstop_config.ini`/`.doorstop_version`/`BepInEx\`，不动游戏本体；缓存复用 + 本地 zip 离线回退；已装时按钮变「重装/修复」，`config`/`plugins` 保留 |
 | 33 | 工具把 BepInEx 版本与安装包 SHA256 写死在代码里（v2.7 的 `PinVersion`/`ExpectedSha256`），上游发新版就得改代码重发布，用户也无法自动拿到新版本 | ✅ 2026-12-15 已实施（工具 v2.8）：改为**运行时从 GitHub 取**——`releases/latest` 的 `tag_name` + `assets[].size` + `assets[].digest` 决定版本与校验值，代码内零版本号/零哈希；三条通道（API → `releases/latest` 302 探测 → 元数据缓存）互相兜底，`GITHUB_TOKEN` 可选抬限额；完整性用「官方 digest → 大小+包结构+包内版本绑定 → 缓存旁注哈希」逐级退让；新增启动自动检查/自动更新（游戏未运行才写盘，可复选框关闭；不降级、版本未知不覆盖） |
-| 34 | 「发布前本地测完」靠临时脚本，脚本随系统清理失效；等 CI 用 `sleep` 轮询，曾因漏测「中途切换游戏目录」而多推一个 commit | ✅ 2026-12-15 已实施：新增 `tools/verify/`（反射探针 + 离屏 UI 壳 + `run_regress.py`，32 项断言、限流时 SKIP 而非 FAIL），`CHECKLIST.md` 把触发点列成清单；`src/README` 写明流程：本地全绿才单次推送，CI 用 `pwsh` 后台作业 + `job_output` 收结果，禁止 sleep 轮询 |
+| 34 | 「发布前本地测完」靠临时脚本，脚本随系统清理失效；等 CI 用 `sleep` 轮询，曾因漏测「中途切换游戏目录」而多推一个 commit | ✅ 2026-12-15 已实施并已改用 xUnit：`tests/AIC_nomosaic_tool.Tests`（33 个用例，`dotnet test` 一条命令；`InternalsVisibleTo` 编译期引用内部类型，发现期 Fact 子类实现真 Skip；缓存与 settings 沙箱化后还原）；`tests/CHECKLIST.md` 把触发点列成清单；`src/README` 写明流程：本地全绿才单次推送，CI 用 `pwsh` 后台作业 + `job_output` 收结果，禁止 sleep 轮询。附带修掉真机上的一个崩溃：检查期间关窗口时 `async void` 写控件抛 `ObjectDisposedException`（已加 `TrySetStatus`） |
 
 **兼容性实测范围更新**：静态补丁已在 0.23a / 0.24a / 0.27b / 0.28b / 0.29b2（`legacy/patches/` 真实 DLL）与 0.30（真实游戏目录临时副本）上通过；
 0.30 完成 GUI 安装→卸载 round-trip（DLL 逐字节一致、`_sha.txt` 逐字节还原、无残留）。0.30 真实目录仅做只读核对。

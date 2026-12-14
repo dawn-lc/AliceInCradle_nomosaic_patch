@@ -40,7 +40,8 @@ namespace AicNoMosaic
         private static readonly TimeSpan DigestlessGrace = TimeSpan.FromMinutes(15);
 
         /// <summary>进程内缓存：只有拿不到 digest 的探测结果用得到，避免同一会话反复探测 GitHub。</summary>
-        private static ReleaseInfo _memoryCache;
+        /// <remarks>internal 而非 private：测试需要置空它来单独验证磁盘缓存这条路径。</remarks>
+        internal static ReleaseInfo _memoryCache;
 
         private const string CacheFileName = "latest-release.json";
 
