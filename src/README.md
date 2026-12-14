@@ -108,6 +108,27 @@ app.manifest / App.config  高 DPI（PerMonitorV2）清单与运行时配置
 安装只写 `winhttp.dll` / `doorstop_config.ini` / `.doorstop_version` / `BepInEx\`，
 **不碰游戏本体**，也不覆盖 `BepInEx\config` 与 `BepInEx\plugins\`（升级时配置与插件原样保留）。
 
+#### 开发期验证（发布前必跑）
+
+改动这条链路（查询 / 校验 / 自动更新 / UI 触发点）后，推送前跑一次：
+
+```bash
+dotnet build AIC_Nomosaic.sln -c Release
+python tools/verify/run_regress.py        # 0 = 全绿；1 = 有 FAIL
+```
+
+覆盖 32 项断言：两条元数据通道、版本比较、全新安装 / 本地 zip / 离线缓存、版本绑定拒绝、
+损坏包、旁注守卫、脏缓存自愈、兜底不落盘、游戏占用、UI 四态（未装 / 已最新 / 关自动更新 / 切换目录）。
+逐项见 `tools/verify/CHECKLIST.md`，说明见 `tools/verify/README.md`。
+
+约定：**本地全绿才推送，一次推送**；等 CI 用 `pwsh` 后台作业而不是轮询：
+
+```powershell
+gh run watch <run-id> --exit-status --interval 10   # run_in_background=true
+```
+
+然后继续做别的活，需要结果时 `job_output(wait=true)` 收一次。CI 绿了再同步 M 副本与游戏内插件。
+
 构建（任何装有 .NET 8/10 SDK 的机器，含 Linux）：
 ```bash
 dotnet build src/AIC_nomosaic_tool -c Release
