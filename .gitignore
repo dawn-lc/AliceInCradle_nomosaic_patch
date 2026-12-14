@@ -1,6 +1,8 @@
 # ---- .NET 构建 ----
 bin/
 obj/
+# CI 与本地的发布产物暂存（工具 exe + 插件 dll）
+dist/
 *.user
 *.suo
 *.cache
