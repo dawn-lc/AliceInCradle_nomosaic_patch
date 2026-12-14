@@ -333,6 +333,9 @@ namespace AicNoMosaic
                 MessageBox.Show("游戏文件被占用，请先关闭游戏。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
             RefreshState();
+
+            // 用户切换到新目录时也自动检查一次；构造阶段（句柄未建）交给 Shown 处理，避免重复
+            if (IsHandleCreated) MaybeAutoUpdateBepInExAsync();
         }
 
         private void ChooseGameFolder()
