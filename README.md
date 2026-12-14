@@ -128,5 +128,8 @@ Alice In Cradle(AIC)（摇篮里的爱丽丝）去除马赛克补丁
 | `legacy/` | 上游历史归档：`source/`（C++ 壳 + C# CLI 源码）、`patches/`（ver023-029 静态补丁包，CI 用作真实验证样本） |
 | `docs/OPTIMIZATION.md` | 针对上游的 20 项优化清单与实施状态 |
 | `docs/UPSTREAM.md` | 上游更新追踪：v1.3.0 做了什么、采纳/不采纳理由、Harmony 能力边界、实测证据 |
+| `docs/HARMONY.md` | 插件钩子为什么挂在这些方法上：反编译 IL 证据、设置页注入的坑、实机验证记录 |
+| `docs/DEBUG.md` | 插件调试文件桥：开关、四个文件与协议、完整命令参考、表达式语法、客户端示例、已知坑 |
+| `tests/` | 发布前回归（xUnit，33 个用例）：BepInEx 查询/校验/安装/缓存自愈/游戏占用/UI 触发点，命令 `dotnet test tests/AIC_nomosaic_tool.Tests -c Release` |
 
 一键构建：`dotnet build AIC_Nomosaic.sln -c Release`

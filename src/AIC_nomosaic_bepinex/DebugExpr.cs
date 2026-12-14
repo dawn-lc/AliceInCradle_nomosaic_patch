@@ -8,7 +8,7 @@ using System.Text;
 namespace AicNoMosaic.BepInEx
 {
     /// <summary>
-    /// 调试 RPC 用的极小反射表达式求值器（不编译 C#，纯反射链式调用）：
+    /// 调试桥用的极小反射表达式求值器（不编译 C#，纯反射链式调用）：
     ///   语法：  primary suffix*
     ///   primary: @handle | null | true | false | 数字 | "字符串" | 类型全名
     ///   suffix : .字段/属性 | .方法(参数...) | [下标]

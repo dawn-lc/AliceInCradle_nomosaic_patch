@@ -93,7 +93,7 @@ namespace AicNoMosaic.BepInEx
                 harmony.Patch(text, prefix: new HarmonyMethod(
                     AccessTools.Method(typeof(SettingsUi), nameof(GetTextContentPrefix))));
 
-                // 捕获设置界面实例给调试 RPC（@uicfg），不影响正常逻辑
+                // 捕获设置界面实例给调试桥（@uicfg），不影响正常逻辑
                 ConstructorInfo ctor = _uiCfgType.GetConstructor(
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, null, Type.EmptyTypes, null);
                 if (ctor == null)
@@ -153,7 +153,7 @@ namespace AicNoMosaic.BepInEx
             catch { }
         }
 
-        /// <summary>捕获 UiCFG 实例，供调试 RPC 读取/调用（@uicfg）。</summary>
+        /// <summary>捕获 UiCFG 实例，供调试桥读取/调用（@uicfg）。</summary>
         private static void UiCfgCtorPostfix(object __instance)
         {
             try

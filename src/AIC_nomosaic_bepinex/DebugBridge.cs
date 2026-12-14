@@ -13,14 +13,16 @@ using UnityEngine;
 namespace AicNoMosaic.BepInEx
 {
     /// <summary>
-    /// 本地调试 RPC（默认关闭，只在 BepInEx/config 里显式开启时启动）。
+    /// 本地调试文件桥（默认关闭，只在 BepInEx/config 里显式开启时启动）。
     ///
     /// 目的：不靠截图/鼠标自动化，直接读游戏内部状态、调用游戏方法、求值反射表达式，
     /// 用来定位"设置界面渲染崩溃"这类只能看运行期状态的问题。
     ///
-    /// 安全边界：只监听 127.0.0.1；命令在主线程（插件 Update）执行；配置默认 false。
+    /// 安全边界：不开端口、不起线程，全部在 Unity 主线程执行（配置默认 false）。
     ///
-    /// 协议：TCP 行协议。客户端每行一条命令，服务端返回文本，以单独一行 "##END##" 结束。
+    /// 协议：文件桥。每 10 帧读一次 AIC_debug_cmd.txt（读后即删），逐行执行后把结果
+    /// 写进 AIC_debug_out.txt，以单独一行 "##END##" 结束；AIC_debug_state.txt 是心跳。
+    /// 命令参考见 docs/DEBUG.md。
     /// </summary>
     internal static class DebugBridge
     {

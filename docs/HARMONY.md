@@ -248,7 +248,9 @@ UiCFG..ctor postfix
 并落盘；`UI.TAB back` 返回 general 页、再点入口可反复进入；关闭设置后重新打开（新的 `UiCFG` 实例）
 入口与页面会按新实例重建，不会重复。
 
-## 8. 调试文件桥（v2.10，默认关闭）
+## 8. 调试文件桥（v2.9 起，默认关闭；`UI.*` 命令随 v2.10 独立设置页补齐）
+
+完整命令参考、表达式语法与客户端示例见 [DEBUG.md](DEBUG.md)，本节只记设计取舍与实机验证。
 
 默认关闭（`[Debug] EnableFileBridge = false`）。开启后插件在主线程 **每 10 帧**
 看一次 `BepInEx/AIC_debug_cmd.txt`：把文件里的命令逐行执行，结果写到
@@ -263,16 +265,21 @@ UiCFG..ctor postfix
 | 命令 | 作用 |
 |---|---|
 | `PING` / `FRAME` / `STATE` / `HANDLES` | 版本、帧号、插件与补丁状态、已绑定句柄 |
+| `LOG <文本>` | 往 BepInEx 日志写一条 `[debug-rpc]` 标记（长流程里当检查点用） |
 | `TYPES <子串> [上限]` / `MEMBERS <类型全名>` / `FIND <类型名>` | 反射查类型、成员、场景内活动对象（`FIND` 会把命中对象绑定成 `@objN`） |
-| `GET <表达式>` / `SET <表达式> = <表达式>` / `DUMP <表达式>` | 迷你表达式求值：`@句柄`、`类型全名`、`.字段`、`.方法(参数)`、`[下标]` |
+| `GET` / `CALL` / `SET <表达式> = <表达式>` / `DUMP <表达式>` | 迷你表达式求值：`@句柄`、`类型全名`、`.字段`、`.方法(参数)`、`[下标]`；`CALL` 是 `GET` 的别名，`DUMP` 递归展开（深度 2） |
 | `HANDLE <名字> <表达式>` | 把表达式结果绑定成 `@名字` |
-| `UI.STATE` / `UI.ENTRIES <categ>` / `UI.BUILD` / `UI.CLICK <key>` | 设置界面实例、某页的行清单、按 key 触发值变更 |
+| `UI.STATE` / `UI.ENTRIES <categ>` / `UI.BUILD <categ>` / `UI.CREATE <categ> <index>` / `UI.CLICK <key>` | 设置界面实例、某页行清单、手动重建某页 / 某行、按 key 触发值变更 |
+| `UI.OPEN [@句柄] <state>` | 打开指定 UI 状态（默认用 `@title` / `SceneTitleTemp.Instance`） |
 | `UI.CFG` / `WAIT.CFG <ms>` | 打开游戏设置界面；`WAIT.CFG` 会等到标题就绪的那一刻再打开（实测 0.4–0.5s 返回） |
 | `UI.SET <key> <值>` | 走控件自身 `setValueAndCallFunc`（等同玩家操作，含重绘与回调） |
 | `UI.TAB` | 打印页签键表；`UI.TAB aic` 打开插件独立页，`UI.TAB back` 返回 general 页 |
 | `FAMS` | 打印 6 个语言家族的语种判定与已注册文案 |
-| `SHOT <绝对路径>` / `SHOT.FILE <路径>` | 走 `ScreenCapture.CaptureScreenshot` 截图（不依赖窗口位置/焦点） |
+| `HELP` | 打印命令摘要（漏记时的第一手段） |
+| `SHOT [绝对路径]` | 走 `ScreenCapture.CaptureScreenshot` 截图（不依赖窗口位置/焦点），**排队到下一帧才落盘**，省略路径写 `%TEMP%\aic_shot.png` |
+| `SHOT.FILE <路径>` | 只查文件状态（`exists bytes=… mtime=…` / `missing`），用来确认上一条 `SHOT` 写没写成功 |
+
+另有一项 `[Debug] Verbose = false`：开启后打印设置页注入 / 行构建的细节日志（不含命令输出）。
 
 限制：`UI.CLICK` 是直接调 `changeConfigValue`，绕过控件自身的重绘，所以截图里
 那一行不会立刻变色（配置已改，重开设置页即同步）；玩家真实操作走控件，不存在这个问题。
-

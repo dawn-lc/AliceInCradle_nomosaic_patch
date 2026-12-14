@@ -156,8 +156,8 @@ dotnet build src/AIC_nomosaic_tool -c Release
   [SettingsUi.cs](AIC_nomosaic_bepinex/SettingsUi.cs) 与 [docs/HARMONY.md](../docs/HARMONY.md) 第 7 节；
 - **调试文件桥（v2.9+，默认关闭）**：`Debug.EnableFileBridge=true` 后，主线程每 10 帧读
   `BepInEx/AIC_debug_cmd.txt` 执行命令、写回 `AIC_debug_out.txt`（另有桥内截图 `SHOT`），
-  用于不开键鼠/不看画面也能读插件补丁状态、进设置页、查 Unity 对象 → 见
-  [DebugBridge.cs](AIC_nomosaic_bepinex/DebugBridge.cs)。
+  用于不开键鼠/不看画面也能读插件补丁状态、进设置页、查 Unity 对象 → 命令参考见
+  [docs/DEBUG.md](../docs/DEBUG.md)，实现见 [DebugBridge.cs](AIC_nomosaic_bepinex/DebugBridge.cs)。
 
 不做文件修改 → **游戏更新后不用重打**，删掉 dll 即还原；也能与静态补丁共存
 （Harmony 层优先生效，卸载插件后静态补丁仍继续工作）。
@@ -208,7 +208,7 @@ pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替�
 页签栏不能在运行时 Remake）见 [docs/HARMONY.md](../docs/HARMONY.md) 第 7 节；实机截图：
 [docs/assets/settings-ui.png](../docs/assets/settings-ui.png)。
 
-### 调试文件桥（v2.10+，默认关闭）
+### 调试文件桥（v2.9+，默认关闭；`UI.*` 命令 v2.10 补齐）
 
 `BepInEx/config/me.dawnlc.aic.nomosaic.cfg` 里设置 `[Debug] EnableFileBridge = true` 后，
 插件在主线程每 10 帧检查一次 `BepInEx/AIC_debug_cmd.txt`：逐行执行命令，把结果写到
@@ -216,17 +216,21 @@ pivot/pixelsPerUnit，高清替换图不会改变世界显示尺寸；参考替�
 
 ```text
 PING / FRAME / STATE / HANDLES             # 版本、帧号、补丁与句柄状态
+LOG <文本>                                 # 往 BepInEx 日志里留标记
 TYPES <子串> / MEMBERS <类型> / FIND <类型>  # 反射查类型/成员/场景对象（FIND 绑定 @objN）
-GET <表达式> / SET <表达式> = <表达式>        # 迷你表达式求值（@句柄、.字段、.方法(...)、[i]）
-UI.CFG                                     # 自动打开游戏设置界面（不需要键鼠）
+GET / CALL <表达式> / SET <表达式> = <表达式> # 迷你表达式求值（@句柄、.字段、.方法(...)、[i]）
+HANDLE <名字> <表达式> / DUMP <表达式>       # 绑定句柄 / 递归展开对象
+UI.CFG / WAIT.CFG [ms]                     # 打开游戏设置界面（后者等标题就绪）
 UI.TAB aic / UI.TAB back                   # 打开插件独立页 / 返回 general 页
-UI.ENTRIES <categ> / UI.CLICK <key>        # 看某页的行 / 按 key 改值
+UI.STATE / UI.ENTRIES <categ> / UI.CLICK <key>
 UI.SET <key> <值>                          # 走控件自身回调改值（含重绘）
-SHOT <绝对路径>                             # 走 ScreenCapture 截图（不受窗口位置影响）
+FAMS                                       # 六个语言家族的文案注册情况
+SHOT [绝对路径] / SHOT.FILE <路径>          # 排队截图 / 查截图文件是否已落盘
 ```
 
-它只用于排障，默认关闭；命令语义、表达式语法与实机验证记录见
-[docs/HARMONY.md](../docs/HARMONY.md) 第 8 节。
+它只用于排障，默认关闭。**完整命令参考、表达式语法、客户端示例与已知坑见
+[docs/DEBUG.md](../docs/DEBUG.md)**；设计取舍与实机验证记录见 [docs/HARMONY.md](../docs/HARMONY.md) 第 8 节。
+另有 `[Debug] Verbose`（默认 false）：打印设置页注入/行构建的细节日志。
 
 ### 兼容性策略（BepInEx / Unity 跨版本）
 
