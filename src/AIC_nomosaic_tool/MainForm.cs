@@ -469,6 +469,8 @@ namespace AicNoMosaic
                           "\n\n是否仍要重新下载覆盖安装（修复核心文件用，不会改动 BepInEx\\config）？";
             }
 
+            message += DigestNote(info);   // 缺 digest 时在确认框里明说，避免用户以为仍按官方 SHA256 校验
+
             if (MessageBox.Show(this, message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
@@ -581,6 +583,13 @@ namespace AicNoMosaic
                 report = "已安装：BepInEx " + installed + "（已是最新）" +
                          "\n最新正式版：" + info.Version + "。";
                 _statusLabel.Text = "BepInEx " + installed + " 已是最新";
+            }
+
+            if (string.IsNullOrEmpty(info.AssetSha256))
+            {
+                // 兜底通道（解析 releases/latest 的 302）拿不到官方 digest，降级必须可见而不是静默
+                report += "\n\n注意：本次未取到 GitHub 官方 SHA256，将改用大小 + 包内版本绑定 + 本地旁注校验。";
+                _statusLabel.Text += "（未取到官方 SHA256）";
             }
 
             MessageBox.Show(this, report, "BepInEx 更新检查", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -789,6 +798,13 @@ namespace AicNoMosaic
             if (string.IsNullOrEmpty(text)) return "";
             int cut = text.IndexOfAny(new[] { '\r', '\n' });
             return cut < 0 ? text : text.Substring(0, cut);
+        }
+
+        /// <summary>元数据缺官方 digest 时的提示尾注（正常为空串）。</summary>
+        private static string DigestNote(BepInExRelease.ReleaseInfo info)
+        {
+            if (info != null && !string.IsNullOrEmpty(info.AssetSha256)) return "";
+            return "\n\n注意：本次未取到 GitHub 官方 SHA256，安装时会改用大小 + 包内版本绑定 + 本地旁注校验。";
         }
 
         /// <summary>启动一次游戏（让 BepInEx 生成 config/plugins 目录）。</summary>

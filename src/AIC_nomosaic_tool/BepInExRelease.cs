@@ -33,6 +33,15 @@ namespace AicNoMosaic
         /// <summary>自动检查的最短联网间隔（同一版本信息在此时间内直接复用缓存）。</summary>
         public static readonly TimeSpan CacheTtl = TimeSpan.FromHours(6);
 
+        /// <summary>无 digest 的兜底结果只在内存里短期复用，绝不写盘（否则会把「无摘要」状态固化数小时）。</summary>
+        private static readonly TimeSpan MemoryTtl = TimeSpan.FromMinutes(10);
+
+        /// <summary>历史脏缓存（sha256 为空）的容忍期：超过当作废，重新联网。</summary>
+        private static readonly TimeSpan DigestlessGrace = TimeSpan.FromMinutes(15);
+
+        /// <summary>进程内缓存：只有拿不到 digest 的探测结果用得到，避免同一会话反复探测 GitHub。</summary>
+        private static ReleaseInfo _memoryCache;
+
         private const string CacheFileName = "latest-release.json";
 
         // ============================ 数据模型 ============================
@@ -120,8 +129,26 @@ namespace AicNoMosaic
         /// </summary>
         public static ReleaseInfo QueryLatest(bool allowStaleCache, IProgress<string> progress, CancellationToken token)
         {
+            // 进程内缓存仅服务「刚探测过但拿不到 digest」的场景；带摘要的元数据另有磁盘缓存
+            if (allowStaleCache && _memoryCache != null && DateTime.UtcNow - _memoryCache.FetchedAt <= MemoryTtl)
+            {
+                Report(progress, "复用 " + AgeText(_memoryCache) + "查询到的版本信息（" + _memoryCache.Version + "）");
+                return _memoryCache;
+            }
+
             ReleaseInfo cached;
             bool hasCache = TryGetCached(out cached);
+
+            // 旧版本把「探测结果（无 digest）」也写进了磁盘缓存，会让 6 小时内一直拿不到官方 SHA256。
+            // 这类记录只在 DigestlessGrace 内可用于显示版本，超期直接作废并重新联网。
+            if (hasCache && string.IsNullOrEmpty(cached.AssetSha256) &&
+                DateTime.UtcNow - cached.FetchedAt > DigestlessGrace)
+            {
+                DropCacheFile();
+                cached = null;
+                hasCache = false;
+                Report(progress, "清除过期的无摘要缓存，重新联网查询…");
+            }
 
             if (allowStaleCache && hasCache && DateTime.UtcNow - cached.FetchedAt <= CacheTtl)
             {
@@ -139,6 +166,7 @@ namespace AicNoMosaic
                 {
                     ReleaseInfo info = FetchFromApi(progress, token);
                     SaveCache(info);
+                    _memoryCache = null;
                     return info;
                 }
                 catch (ReleaseQueryException ex)
@@ -162,7 +190,18 @@ namespace AicNoMosaic
             try
             {
                 ReleaseInfo info = ProbeFromRedirect(progress, token);
-                SaveCache(info);
+
+                // 探测结果没有官方 digest：不落盘，只放进程内；
+                // 若磁盘上已有同版本的带 digest 记录，优先沿用（不能拿 null 覆盖可信摘要）。
+                _memoryCache = info;
+                if (hasCache && !string.IsNullOrEmpty(cached.AssetSha256) &&
+                    CompareVersions(cached.Version, info.Version) == 0)
+                {
+                    Report(progress, "探测到 " + info.Version + "，沿用缓存里的官方 SHA256");
+                    return cached;
+                }
+
+                Report(progress, "未取到 GitHub 官方 SHA256，改用大小 + 包内版本绑定校验");
                 return info;
             }
             catch (Exception ex)
@@ -476,6 +515,13 @@ namespace AicNoMosaic
 
         private static void SaveCache(ReleaseInfo info)
         {
+            // 只缓存「带官方 SHA256」的元数据：无摘要记录一旦落盘，会在 CacheTtl 内把校验强度降级
+            if (info == null || string.IsNullOrEmpty(info.AssetSha256))
+            {
+                DropCacheFile();
+                return;
+            }
+
             try
             {
                 Directory.CreateDirectory(BepInExInstaller.CacheDir);
@@ -489,6 +535,17 @@ namespace AicNoMosaic
                 File.Move(temp, path);
             }
             catch { }   // 缓存写失败不影响安装
+        }
+
+        /// <summary>删除磁盘缓存（用于清理无摘要的历史记录）。</summary>
+        private static void DropCacheFile()
+        {
+            try
+            {
+                string path = CachePath;
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch { }
         }
 
         private static HttpClient CreateClient(TimeSpan timeout)

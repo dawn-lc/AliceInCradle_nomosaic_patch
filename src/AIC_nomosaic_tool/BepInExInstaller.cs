@@ -203,6 +203,20 @@ namespace AicNoMosaic
                             "下载内容 SHA256 与 GitHub 公布的不一致（" + sha + "），已丢弃。");
                     }
 
+                    if (string.IsNullOrEmpty(info.AssetSha256))
+                    {
+                        // 没有官方 digest 时，若本地旁注记录过同版本安装包的哈希，就以它为准（防止被悄悄替换）
+                        string priorSha;
+                        string priorVersion;
+                        if (TryReadSidecar(target, out priorSha, out priorVersion) &&
+                            BepInExRelease.CompareVersions(priorVersion, info.Version) == 0 &&
+                            !string.Equals(priorSha, sha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException(
+                                "下载内容的 SHA256 与本地记录的安装包哈希不一致（" + sha + "），已丢弃重试。");
+                        }
+                    }
+
                     TryDelete(target);
                     File.Move(part, target);
                     WriteSidecar(target, sha, info);
